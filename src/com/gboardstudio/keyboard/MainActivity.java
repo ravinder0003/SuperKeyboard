@@ -2,6 +2,7 @@ package com.gboardstudio.keyboard;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
@@ -10,6 +11,7 @@ import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
@@ -19,6 +21,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.view.inputmethod.InputMethodInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.EditText;
@@ -40,6 +43,7 @@ public class MainActivity extends Activity implements GboardKeyboardView.Listene
     private static final int PAGE_VOICE = 7;
     private static final int PAGE_PRESETS = 8;
     private static final int PAGE_UPDATES = 9;
+    private static final int PAGE_SETUP = 10;
 
     private KeyboardPrefs prefs;
     private ClipboardStore clipboardStore;
@@ -115,12 +119,14 @@ public class MainActivity extends Activity implements GboardKeyboardView.Listene
         dp = getResources().getDisplayMetrics().density;
         if (savedInstanceState != null) {
             currentPage = savedInstanceState.getInt("current_page", PAGE_HOME);
+        } else if (!isImeEnabled() || !isImeSelected()) {
+            currentPage = PAGE_SETUP;
         }
 
-        if (getIntent() != null && getIntent().getBooleanExtra("request_mic", false)) {
-            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 101);
-            }
+        boolean explicitMic = getIntent() != null && getIntent().getBooleanExtra("request_mic", false);
+        if (!isMicGranted() && (explicitMic || !prefs.isMicPrompted())) {
+            prefs.setMicPrompted(true);
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 101);
         }
 
         LinearLayout root = new LinearLayout(this);
@@ -250,17 +256,88 @@ public class MainActivity extends Activity implements GboardKeyboardView.Listene
         return super.dispatchTouchEvent(ev);
     }
 
+    private boolean isImeEnabled() {
+        try {
+            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (imm == null) return false;
+            String pkg = getPackageName();
+            for (InputMethodInfo info : imm.getEnabledInputMethodList()) {
+                if (pkg.equals(info.getPackageName())) return true;
+            }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    private boolean isImeSelected() {
+        try {
+            String cur = Settings.Secure.getString(getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD);
+            return cur != null && cur.startsWith(getPackageName() + "/");
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    private boolean isMicGranted() {
+        return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void showMicDeniedWarning() {
+        boolean canAskAgain = shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO);
+        new AlertDialog.Builder(this)
+                .setTitle("Microphone Permission Needed")
+                .setMessage("SuperKeyboard needs Microphone access for Voice Typing and live voice translation.\n\n"
+                        + "Without it, the Mic button on your keyboard cannot hear your voice. "
+                        + "Normal typing, themes, and suggestions will still work.")
+                .setPositiveButton(canAskAgain ? "Allow Mic" : "Open App Settings", (d, w) -> {
+                    if (canAskAgain) {
+                        requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 101);
+                    } else {
+                        Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.parse("package:" + getPackageName()));
+                        startActivity(i);
+                    }
+                })
+                .setNegativeButton("Not Now", null)
+                .show();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == 101) {
+            boolean granted = grantResults != null && grantResults.length > 0
+                    && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            if (!granted) {
+                showMicDeniedWarning();
+            } else {
+                Toast.makeText(this, "Microphone enabled! Voice Typing is ready.", Toast.LENGTH_SHORT).show();
+            }
+            if (currentPage == PAGE_SETUP || currentPage == PAGE_VOICE || currentPage == PAGE_HOME) {
+                openPage(currentPage);
+            }
+        }
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
         if (previewKeyboard != null) previewKeyboard.reload();
+        if (currentPage == PAGE_SETUP) {
+            if (isImeEnabled() && isImeSelected()) {
+                Toast.makeText(this, "SuperKeyboard is enabled and active! ✓", Toast.LENGTH_SHORT).show();
+                openPage(PAGE_HOME);
+            } else {
+                openPage(PAGE_SETUP);
+            }
+        } else if (currentPage == PAGE_VOICE || currentPage == PAGE_HOME) {
+            openPage(currentPage);
+        }
     }
 
     @Override
     public void onBackPressed() {
         if (previewKeyboard != null && previewKeyboard.getVisibility() == View.VISIBLE) {
             hidePreviewKeyboard();
-        } else if (currentPage != PAGE_HOME) {
+        } else if (currentPage != PAGE_HOME && currentPage != PAGE_SETUP) {
             openPage(PAGE_HOME);
         } else {
             super.onBackPressed();
@@ -282,6 +359,7 @@ public class MainActivity extends Activity implements GboardKeyboardView.Listene
             case PAGE_VOICE: renderVoicePage(); break;
             case PAGE_PRESETS: renderPresetsPage(); break;
             case PAGE_UPDATES: renderUpdatesPage(); break;
+            case PAGE_SETUP: renderSetupPage(); break;
         }
         contentScroll.scrollTo(0, 0);
         if (previewKeyboard != null) previewKeyboard.reload();
@@ -289,17 +367,19 @@ public class MainActivity extends Activity implements GboardKeyboardView.Listene
 
     private void renderHeader() {
         header.removeAllViews();
-        if (currentPage == PAGE_HOME) {
+        if (currentPage == PAGE_HOME || currentPage == PAGE_SETUP) {
             LinearLayout titleBox = new LinearLayout(this);
             titleBox.setOrientation(LinearLayout.VERTICAL);
             titleBox.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             TextView title = new TextView(this);
-            title.setText("SuperKeyboard");
+            title.setText(currentPage == PAGE_SETUP ? "Setup SuperKeyboard" : "SuperKeyboard");
             title.setTextSize(19f);
             title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
             title.setTextColor(fgPrimary());
             TextView sub = new TextView(this);
-            sub.setText("v" + UpdateChecker.getCurrentVersion(this) + " · Keyboard Settings");
+            sub.setText(currentPage == PAGE_SETUP
+                    ? "Quick 3-step setup · Enable & select keyboard"
+                    : "v" + UpdateChecker.getCurrentVersion(this) + " · Keyboard Settings");
             sub.setTextSize(11.5f);
             sub.setTextColor(fgSecondary());
             titleBox.addView(title);
@@ -331,8 +411,108 @@ public class MainActivity extends Activity implements GboardKeyboardView.Listene
             case PAGE_VOICE: return "Voice Typing";
             case PAGE_PRESETS: return "Presets & Backup";
             case PAGE_UPDATES: return "App Updates";
+            case PAGE_SETUP: return "Setup SuperKeyboard";
             default: return "SuperKeyboard";
         }
+    }
+
+    private void renderSetupPage() {
+        boolean enabled = isImeEnabled();
+        boolean selected = isImeSelected();
+        boolean mic = isMicGranted();
+
+        LinearLayout card = makeCard();
+        card.setPadding(px(16), px(14), px(16), px(16));
+
+        TextView intro = new TextView(this);
+        intro.setText("Complete these quick steps to start using SuperKeyboard:");
+        intro.setTextSize(13.5f);
+        intro.setTextColor(fgBody());
+        intro.setPadding(px(2), 0, px(2), px(10));
+        card.addView(intro);
+
+        // Step 1: Enable
+        card.addView(sectionLabel("Step 1 · Enable Keyboard" + (enabled ? "  ✓" : "")));
+        card.addView(fullWidthAction(
+                enabled ? "SuperKeyboard Enabled ✓" : "1. Enable SuperKeyboard in Settings",
+                () -> {
+                    try {
+                        startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS));
+                    } catch (Exception e) {
+                        Toast.makeText(this, "Open Android Settings → Languages & Input", Toast.LENGTH_LONG).show();
+                    }
+                }));
+        card.addView(helperText(enabled
+                ? "Great! SuperKeyboard is enabled in Android."
+                : "Turn ON the toggle next to SuperKeyboard in the list that opens."));
+
+        // Step 2: Select
+        card.addView(sectionLabel("Step 2 · Select Keyboard" + (selected ? "  ✓" : "")));
+        card.addView(fullWidthAction(
+                selected ? "SuperKeyboard Selected ✓" : "2. Select SuperKeyboard as Default",
+                () -> {
+                    if (!isImeEnabled()) {
+                        Toast.makeText(this, "Please complete Step 1 (Enable) first!", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+                    if (imm != null) imm.showInputMethodPicker();
+                }));
+        card.addView(helperText(selected
+                ? "SuperKeyboard is set as your active keyboard."
+                : "Pick SuperKeyboard from the input method switcher popup."));
+
+        // Step 3: Mic Permission
+        card.addView(sectionLabel("Step 3 · Microphone Permission" + (mic ? "  ✓" : " (For Voice Typing)")));
+        card.addView(fullWidthAction(
+                mic ? "Microphone Ready ✓" : "3. Allow Microphone Permission",
+                () -> {
+                    if (!mic) {
+                        boolean canAskAgain = shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO);
+                        if (!prefs.isMicPrompted() || canAskAgain) {
+                            prefs.setMicPrompted(true);
+                            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 101);
+                        } else {
+                            showMicDeniedWarning();
+                        }
+                    } else {
+                        Toast.makeText(this, "Microphone is ready for Voice Typing!", Toast.LENGTH_SHORT).show();
+                    }
+                }));
+        if (!mic) {
+            TextView warn = new TextView(this);
+            warn.setText("⚠ Without Microphone permission, Voice Typing and voice translation will not work. Normal typing still works.");
+            warn.setTextSize(12f);
+            warn.setPadding(px(10), px(8), px(10), px(8));
+            warn.setTextColor(Color.parseColor(darkUi ? "#FDE68A" : "#92400E"));
+            GradientDrawable wBg = new GradientDrawable();
+            wBg.setColor(Color.parseColor(darkUi ? "#451A03" : "#FEF3C7"));
+            wBg.setCornerRadius(px(10));
+            wBg.setStroke(px(1), Color.parseColor(darkUi ? "#F59E0B" : "#FCD34D"));
+            warn.setBackground(wBg);
+            LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            wlp.topMargin = px(4);
+            wlp.bottomMargin = px(6);
+            warn.setLayoutParams(wlp);
+            card.addView(warn);
+        } else {
+            card.addView(helperText("Voice Typing and live translation are ready to use."));
+        }
+
+        card.addView(spacer(6));
+        Button doneBtn = fullWidthAction(
+                (enabled && selected) ? "Finish Setup & Open Settings →" : "Skip to Settings for Now →",
+                () -> openPage(PAGE_HOME));
+        if (enabled && selected) {
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(Color.parseColor("#1A73E8"));
+            bg.setCornerRadius(px(10));
+            doneBtn.setBackground(bg);
+            doneBtn.setTextColor(Color.WHITE);
+        }
+        card.addView(doneBtn);
+        contentContainer.addView(card);
     }
 
     private void renderHomeMenu() {
@@ -368,6 +548,52 @@ public class MainActivity extends Activity implements GboardKeyboardView.Listene
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             blp.bottomMargin = px(8);
             contentContainer.addView(banner, blp);
+        }
+
+        if (!isImeEnabled() || !isImeSelected()) {
+            LinearLayout sb = new LinearLayout(this);
+            sb.setOrientation(LinearLayout.HORIZONTAL);
+            sb.setGravity(Gravity.CENTER_VERTICAL);
+            sb.setPadding(px(14), px(11), px(14), px(11));
+            GradientDrawable sBg = new GradientDrawable();
+            sBg.setColor(Color.parseColor(darkUi ? "#1E3A5F" : "#EFF6FF"));
+            sBg.setCornerRadius(px(14));
+            sBg.setStroke(px(1), Color.parseColor(darkUi ? "#3B82F6" : "#93C5FD"));
+            sb.setBackground(sBg);
+            TextView st = new TextView(this);
+            st.setText("⚙ Finish setup: Enable & select SuperKeyboard →");
+            st.setTextSize(13f);
+            st.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            st.setTextColor(Color.parseColor(darkUi ? "#BFDBFE" : "#1E40AF"));
+            st.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            sb.addView(st);
+            sb.setOnClickListener(v -> openPage(PAGE_SETUP));
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            slp.bottomMargin = px(8);
+            contentContainer.addView(sb, slp);
+        } else if (!isMicGranted()) {
+            LinearLayout mb = new LinearLayout(this);
+            mb.setOrientation(LinearLayout.HORIZONTAL);
+            mb.setGravity(Gravity.CENTER_VERTICAL);
+            mb.setPadding(px(14), px(11), px(14), px(11));
+            GradientDrawable mBg = new GradientDrawable();
+            mBg.setColor(Color.parseColor(darkUi ? "#451A03" : "#FEF3C7"));
+            mBg.setCornerRadius(px(14));
+            mBg.setStroke(px(1), Color.parseColor(darkUi ? "#F59E0B" : "#FCD34D"));
+            mb.setBackground(mBg);
+            TextView mt = new TextView(this);
+            mt.setText("⚠ Mic permission needed for Voice Typing — Tap to allow");
+            mt.setTextSize(12.5f);
+            mt.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            mt.setTextColor(Color.parseColor(darkUi ? "#FDE68A" : "#92400E"));
+            mt.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            mb.addView(mt);
+            mb.setOnClickListener(v -> showMicDeniedWarning());
+            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            mlp.bottomMargin = px(8);
+            contentContainer.addView(mb, mlp);
         }
 
         String updateSub = (cachedUpdate != null && cachedUpdate.updateAvailable)

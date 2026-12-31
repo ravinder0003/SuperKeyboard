@@ -835,9 +835,16 @@ public class GboardKeyboardView extends View {
                     c.drawRect(k.slot, paintGuideStroke);
                 }
 
-                float radius = (k.type == TYPE_SPACE || k.type == TYPE_ENTER)
+                String style3d = prefs.getKey3dStyle();
+                boolean is3d = !"flat".equals(style3d);
+                boolean isPunctKey = ",".equals(k.label) || ".".equals(k.label);
+                boolean isDarkBg = (Color.red(theme.bg) * 299 + Color.green(theme.bg) * 587 + Color.blue(theme.bg) * 114) / 1000 < 128;
+
+                float radius = (!is3d && (k.type == TYPE_SPACE || k.type == TYPE_ENTER))
                         ? k.rect.height() * 0.5f
-                        : (k.isFunc ? Math.max(r, k.rect.height() * 0.36f) : r);
+                        : (is3d && (k.type == TYPE_SPACE || k.type == TYPE_ENTER)
+                            ? Math.max(r, 8.5f * density)
+                            : (k.isFunc && !isPunctKey ? Math.max(r, 7.5f * density) : Math.max(r, 6.5f * density)));
 
                 boolean isDown = (k == pressedKey);
                 c.save();
@@ -853,37 +860,35 @@ public class GboardKeyboardView extends View {
                     c.drawRoundRect(glowR, radius + 3 * density, radius + 3 * density, paintFill);
                 }
 
-                // Subtle key drop shadow for flat 2D
-                String style3d = prefs.getKey3dStyle();
-                boolean is3d = !"flat".equals(style3d);
-
                 int baseColor;
                 if (isDown) {
-                    baseColor = (k.type == TYPE_ENTER) ? theme.accent : theme.keyPressed;
+                    baseColor = (k.type == TYPE_ENTER || (k.type == TYPE_SHIFT && shiftState > 0))
+                            ? shadeColor(theme.accent, -18) : theme.keyPressed;
                 } else if (k.type == TYPE_ENTER) {
                     baseColor = theme.accent;
                 } else if (k.type == TYPE_SHIFT && shiftState > 0) {
-                    baseColor = theme.accentSoft;
+                    baseColor = theme.accent;
+                } else if (isPunctKey) {
+                    baseColor = theme.keySurface;
                 } else if (k.isFunc) {
                     baseColor = theme.funcBg;
                 } else {
                     baseColor = theme.keySurface;
                 }
 
+                boolean isLightKey = (Color.red(baseColor) * 299 + Color.green(baseColor) * 587 + Color.blue(baseColor) * 114) / 1000 > 180;
+
                 if (!is3d) {
                     // Samsung / Xperia-style raised 2D: every key pops cleanly off the tray
-                    boolean isDarkBg = (Color.red(theme.bg) * 299 + Color.green(theme.bg) * 587 + Color.blue(theme.bg) * 114) / 1000 < 128;
                     if (isDown) {
-                        c.translate(0, 1.0f * density);
+                        c.translate(0, 1.2f * density);
                     } else if (shadows) {
-                        // Soft ambient contact shadow
                         paintFill.setShader(null);
-                        paintFill.setColor(Color.argb(isDarkBg ? 75 : 28, 0, 0, 0));
-                        RectF ambient = new RectF(k.rect.left - 0.3f * density, k.rect.top + 2.4f * density,
-                                k.rect.right + 0.3f * density, k.rect.bottom + 3.0f * density);
-                        c.drawRoundRect(ambient, radius, radius, paintFill);
-                        // Crisp bottom edge lip (makes keys clearly stand out from tray)
-                        paintFill.setColor(shadeColor(baseColor, isDarkBg ? -22 : -44));
+                        paintFill.setColor(Color.argb(isDarkBg ? 52 : 20, 0, 0, 0));
+                        RectF amb2 = new RectF(k.rect.left - 0.5f * density, k.rect.top + 2.6f * density,
+                                k.rect.right + 0.5f * density, k.rect.bottom + 3.6f * density);
+                        c.drawRoundRect(amb2, radius + 0.5f * density, radius + 0.5f * density, paintFill);
+                        paintFill.setColor(shadeColor(baseColor, isDarkBg ? -24 : -38));
                         RectF edge = new RectF(k.rect.left, k.rect.top + 1.8f * density,
                                 k.rect.right, k.rect.bottom + 1.8f * density);
                         c.drawRoundRect(edge, radius, radius, paintFill);
@@ -891,24 +896,23 @@ public class GboardKeyboardView extends View {
                     paintFill.setShader(null);
                     paintFill.setColor(baseColor);
                     c.drawRoundRect(k.rect, radius, radius, paintFill);
-                    // Subtle top specular hairline for crisp physical lift
                     if (!isDown) {
-                        paintBorder.setColor(Color.argb(isDarkBg ? 36 : 120, 255, 255, 255));
+                        paintBorder.setColor(Color.argb(isDarkBg ? 38 : 130, 255, 255, 255));
                         RectF topRim = new RectF(k.rect.left + 0.6f * density, k.rect.top + 0.6f * density,
                                 k.rect.right - 0.6f * density, k.rect.bottom - 0.6f * density);
                         c.drawRoundRect(topRim, radius, radius, paintBorder);
                         paintBorder.setColor(theme.border);
                     }
-                    if (borders && k.type != TYPE_ENTER) {
-                        paintBorder.setColor(isDarkBg ? Color.argb(46, 255, 255, 255) : Color.argb(42, 15, 23, 42));
+                    if (borders && k.type != TYPE_ENTER && !(k.type == TYPE_SHIFT && shiftState > 0)) {
+                        paintBorder.setColor(isDarkBg ? Color.argb(44, 255, 255, 255) : Color.argb(26, 15, 23, 42));
                         c.drawRoundRect(k.rect, radius, radius, paintBorder);
                         paintBorder.setColor(theme.border);
                     }
                 } else {
                     float drawR = radius;
-                    if ("glass".equals(style3d)) drawR = Math.max(radius, 9f * density);
+                    if ("glass".equals(style3d)) drawR = Math.max(radius, 9.5f * density);
                     else if ("mech".equals(style3d)) drawR = Math.min(radius, 5.5f * density);
-                    else if ("neu".equals(style3d)) drawR = Math.max(radius, 8f * density);
+                    else if ("neu".equals(style3d)) drawR = Math.max(radius, 8.5f * density);
 
                     if ("neu".equals(style3d)) {
                         if (isDown) {
@@ -916,32 +920,32 @@ public class GboardKeyboardView extends View {
                             paintFill.setShader(null);
                             paintFill.setColor(shadeColor(baseColor, -10));
                             c.drawRoundRect(k.rect, drawR, drawR, paintFill);
-                            paintBorder.setColor(Color.argb(75, 0, 0, 0));
+                            paintBorder.setColor(Color.argb(60, 0, 0, 0));
                             c.drawRoundRect(k.rect, drawR, drawR, paintBorder);
                             paintBorder.setColor(theme.border);
                         } else {
-                            // Top-left soft highlight
                             paintFill.setShader(null);
-                            paintFill.setColor(Color.argb(58, 255, 255, 255));
-                            RectF hl = new RectF(k.rect.left - 1.5f * density, k.rect.top - 1.5f * density, k.rect.right - 0.8f * density, k.rect.bottom - 0.8f * density);
+                            paintFill.setColor(Color.argb(isDarkBg ? 36 : 110, 255, 255, 255));
+                            RectF hl = new RectF(k.rect.left - 1.6f * density, k.rect.top - 1.6f * density,
+                                    k.rect.right - 0.6f * density, k.rect.bottom - 0.6f * density);
                             c.drawRoundRect(hl, drawR, drawR, paintFill);
-                            // Bottom-right soft shadow
-                            paintFill.setColor(Color.argb(82, 0, 0, 0));
-                            RectF sh = new RectF(k.rect.left + 1.2f * density, k.rect.top + 1.8f * density, k.rect.right + 2.0f * density, k.rect.bottom + 2.6f * density);
+                            paintFill.setColor(Color.argb(isDarkBg ? 88 : 38, 0, 0, 0));
+                            RectF sh = new RectF(k.rect.left + 1.4f * density, k.rect.top + 2.0f * density,
+                                    k.rect.right + 2.2f * density, k.rect.bottom + 2.8f * density);
                             c.drawRoundRect(sh, drawR, drawR, paintFill);
-                            // Surface + subtle diagonal convex sheen
                             paintFill.setColor(baseColor);
                             c.drawRoundRect(k.rect, drawR, drawR, paintFill);
                             paintFill.setShader(new LinearGradient(k.rect.left, k.rect.top, k.rect.right, k.rect.bottom,
-                                    Color.argb(38, 255, 255, 255), Color.argb(24, 0, 0, 0), Shader.TileMode.CLAMP));
+                                    Color.argb(isLightKey ? 45 : 32, 255, 255, 255),
+                                    Color.argb(isLightKey ? 0 : 20, 0, 0, 0), Shader.TileMode.CLAMP));
                             c.drawRoundRect(k.rect, drawR, drawR, paintFill);
                             paintFill.setShader(null);
                         }
                     } else {
-                        float lipH = "mech".equals(style3d) ? 3.8f * density : 2.8f * density;
-                        float pressDrop = "mech".equals(style3d) ? 2.6f * density : 2.0f * density;
-                        float shDrop = "mech".equals(style3d) ? 4.6f * density : 3.8f * density;
-                        int lipDelta = "mech".equals(style3d) ? -68 : -52;
+                        float lipH = "mech".equals(style3d) ? 3.8f * density : 3.0f * density;
+                        float pressDrop = "mech".equals(style3d) ? 2.8f * density : 2.2f * density;
+                        float shDrop = "mech".equals(style3d) ? 5.2f * density : 4.4f * density;
+                        int lipDelta = isLightKey ? ("mech".equals(style3d) ? -42 : -30) : ("mech".equals(style3d) ? -58 : -44);
 
                         if (isDown) {
                             c.translate(0, pressDrop);
@@ -950,26 +954,31 @@ public class GboardKeyboardView extends View {
                             }
                             lipH = 0.8f * density;
                         } else {
-                            // Ambient shadow beneath extruded lip
+                            // Soft 2-layer diffused ambient drop shadow matching HD HTML preview
                             paintFill.setShader(null);
-                            paintFill.setColor(Color.argb("mech".equals(style3d) ? 92 : 72, 0, 0, 0));
-                            RectF sh = new RectF(k.rect.left, k.rect.top + shDrop, k.rect.right, k.rect.bottom + shDrop);
-                            c.drawRoundRect(sh, drawR, drawR, paintFill);
+                            paintFill.setColor(Color.argb(isDarkBg ? 52 : 18, 0, 0, 0));
+                            RectF shOuter = new RectF(k.rect.left - 0.8f * density, k.rect.top + shDrop,
+                                    k.rect.right + 0.8f * density, k.rect.bottom + shDrop + 1.2f * density);
+                            c.drawRoundRect(shOuter, drawR + 0.8f * density, drawR + 0.8f * density, paintFill);
+                            paintFill.setColor(Color.argb(isDarkBg ? 74 : 28, 0, 0, 0));
+                            RectF shInner = new RectF(k.rect.left, k.rect.top + lipH + 1.0f * density,
+                                    k.rect.right, k.rect.bottom + lipH + 1.4f * density);
+                            c.drawRoundRect(shInner, drawR, drawR, paintFill);
                         }
 
-                        // Extruded 3D side/bottom lip
+                        // Extruded 3D side/bottom lip (clean cool-silver on white keys, deep skirt on dark keys)
                         paintFill.setShader(null);
                         paintFill.setColor(shadeColor(baseColor, lipDelta));
                         RectF lip = new RectF(k.rect.left, k.rect.top + lipH, k.rect.right, k.rect.bottom + lipH);
                         c.drawRoundRect(lip, drawR, drawR, paintFill);
 
-                        // Top face base
+                        // Pure bright keycap face (never muddy grey!)
                         paintFill.setColor(baseColor);
                         c.drawRoundRect(k.rect, drawR, drawR, paintFill);
 
-                        // Top gradient sheen
-                        int topAlpha = "glass".equals(style3d) ? 105 : ("sculpted".equals(style3d) ? 58 : 48);
-                        int botAlpha = "glass".equals(style3d) ? 20 : 28;
+                        // Crisp top specular sheen (fades to transparent so light keys stay pure HD white)
+                        int topAlpha = "glass".equals(style3d) ? 95 : ("sculpted".equals(style3d) ? 52 : 42);
+                        int botAlpha = isLightKey ? 0 : ("glass".equals(style3d) ? 14 : 22);
                         paintFill.setShader(new LinearGradient(0, k.rect.top, 0, k.rect.bottom,
                                 Color.argb(topAlpha, 255, 255, 255),
                                 Color.argb(botAlpha, 0, 0, 0),
@@ -977,30 +986,31 @@ public class GboardKeyboardView extends View {
                         c.drawRoundRect(k.rect, drawR, drawR, paintFill);
                         paintFill.setShader(null);
 
-                        // Puffy Glass specular cushion pill
+                        // Puffy Glass glossy specular cushion pill
                         if ("glass".equals(style3d) && !isDown) {
                             float padX = k.rect.width() * 0.14f;
-                            RectF gloss = new RectF(k.rect.left + padX, k.rect.top + 1.6f * density,
-                                    k.rect.right - padX, k.rect.top + k.rect.height() * 0.40f);
+                            RectF gloss = new RectF(k.rect.left + padX, k.rect.top + 1.5f * density,
+                                    k.rect.right - padX, k.rect.top + k.rect.height() * 0.38f);
                             paintFill.setShader(new LinearGradient(0, gloss.top, 0, gloss.bottom,
-                                    Color.argb(110, 255, 255, 255),
+                                    Color.argb(isLightKey ? 150 : 95, 255, 255, 255),
                                     Color.argb(0, 255, 255, 255),
                                     Shader.TileMode.CLAMP));
                             c.drawRoundRect(gloss, gloss.height() * 0.5f, gloss.height() * 0.5f, paintFill);
                             paintFill.setShader(null);
                         }
 
-                        // Mechanical crisp bevel edge
-                        if ("mech".equals(style3d)) {
-                            paintBorder.setColor(Color.argb(72, 255, 255, 255));
-                            RectF in = new RectF(k.rect.left + 0.8f * density, k.rect.top + 0.8f * density,
-                                    k.rect.right - 0.8f * density, k.rect.bottom - 0.8f * density);
-                            c.drawRoundRect(in, Math.max(2f, drawR - 1f), Math.max(2f, drawR - 1f), paintBorder);
-                            paintBorder.setColor(theme.border);
-                        }
+                        // Crisp top/inner rim highlight on all 3D keycaps
+                        paintBorder.setColor(Color.argb(isLightKey ? 165 : 68, 255, 255, 255));
+                        RectF innerRim = new RectF(k.rect.left + 0.7f * density, k.rect.top + 0.7f * density,
+                                k.rect.right - 0.7f * density, k.rect.bottom - 0.7f * density);
+                        c.drawRoundRect(innerRim, Math.max(2f, drawR - 0.8f * density), Math.max(2f, drawR - 0.8f * density), paintBorder);
+                        paintBorder.setColor(theme.border);
 
-                        if (borders && k.type != TYPE_ENTER && !"mech".equals(style3d)) {
+                        // Ultra-subtle hairline edge instead of dark dingy border
+                        if (borders && k.type != TYPE_ENTER && !(k.type == TYPE_SHIFT && shiftState > 0) && !"mech".equals(style3d)) {
+                            paintBorder.setColor(isDarkBg ? Color.argb(38, 255, 255, 255) : Color.argb(20, 15, 23, 42));
                             c.drawRoundRect(k.rect, drawR, drawR, paintBorder);
+                            paintBorder.setColor(theme.border);
                         }
                     }
                 }
@@ -1009,7 +1019,7 @@ public class GboardKeyboardView extends View {
                 float cy = k.rect.centerY();
 
                 if (k.type == TYPE_SHIFT) {
-                    drawShiftIcon(c, cx, cy, 9f * density, shiftState > 0 ? theme.accent : theme.funcFg);
+                    drawShiftIcon(c, cx, cy, 9f * density, shiftState > 0 ? theme.accentFg : theme.funcFg);
                 } else if (k.type == TYPE_BACKSPACE) {
                     drawVectorIcon(c, "backspace", cx, cy, 9.5f * density, theme.funcFg);
                 } else if (k.type == TYPE_EMOJI_KEY) {
@@ -1030,7 +1040,7 @@ public class GboardKeyboardView extends View {
                         boolean isUpper = k.label != null && k.label.length() == 1 && Character.isUpperCase(k.label.charAt(0));
                         paintText.setTextSize((isUpper ? prefs.getCapFontSizeSp() : prefs.getLowerFontSizeSp()) * spScale);
                         paintText.setTypeface(Typeface.DEFAULT);
-                        paintText.setColor(k.isFunc ? theme.funcFg : theme.keyFg);
+                        paintText.setColor(isPunctKey ? theme.keyFg : (k.isFunc ? theme.funcFg : theme.keyFg));
                     }
                     float ty = cy - (paintText.descent() + paintText.ascent()) * 0.5f;
                     c.drawText(k.label, cx, ty, paintText);

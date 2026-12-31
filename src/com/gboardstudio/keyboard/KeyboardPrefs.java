@@ -225,6 +225,9 @@ public class KeyboardPrefs {
     public long getLastUpdateCheckMs() { return sp.getLong("lastUpdateCheckMs", 0L); }
     public void setLastUpdateCheckMs(long v) { sp.edit().putLong("lastUpdateCheckMs", v).apply(); }
 
+    public boolean isMicPrompted() { return sp.getBoolean("micPrompted", false); }
+    public void setMicPrompted(boolean v) { sp.edit().putBoolean("micPrompted", v).apply(); }
+
     public String exportJson() {
         try {
             org.json.JSONObject o = new org.json.JSONObject();
