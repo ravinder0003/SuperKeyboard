@@ -156,6 +156,10 @@ public class GboardKeyboardView extends View {
     private boolean showSuggestions = false;
     private List<String> suggestions = new ArrayList<>();
     private String lastSugWord = "";
+    private String lastAutoOrig = null;
+    private String lastAutoCorrected = null;
+    private String lastAutoSep = null;
+    private boolean undoAutoActive = false;
 
     // Bottom system navigation bar safe inset (fixes Android 15 edge-to-edge overlap!)
     private int navBarBottomInset = 0;
@@ -323,6 +327,7 @@ public class GboardKeyboardView extends View {
         resizeMode = false;
         showSuggestions = false;
         pressedKey = null;
+        undoAutoActive = false;
         shiftState = prefs.isAutoCap() ? 1 : 0;
         reload();
     }
@@ -1659,9 +1664,19 @@ public class GboardKeyboardView extends View {
                     }
                 } else if (pressedKey.type == TYPE_BACKSPACE) {
                     bsDownX = px;
-                    if (listener != null) listener.onBackspace();
-                    refreshSuggestions();
-                    handler.postDelayed(repeatBackspace, 380);
+                    if (undoAutoActive && lastAutoOrig != null && lastAutoCorrected != null && listener != null) {
+                        int delLen = lastAutoCorrected.length() + (lastAutoSep != null ? lastAutoSep.length() : 0);
+                        listener.onReplaceWord(delLen, lastAutoOrig);
+                        WordEngine.learnWord(getContext(), lastAutoOrig);
+                        undoAutoActive = false;
+                        bsSwipedWord = true; // prevent repeatBackspace from deleting the restored word
+                        refreshSuggestions();
+                    } else {
+                        undoAutoActive = false;
+                        if (listener != null) listener.onBackspace();
+                        refreshSuggestions();
+                        handler.postDelayed(repeatBackspace, 380);
+                    }
                 } else if (pressedKey.type == TYPE_SPACE) {
                     spaceLastX = px;
                     handler.postDelayed(spaceLangRunnable, Math.max(450, prefs.getLongPressMs() + 180));
@@ -1824,11 +1839,17 @@ public class GboardKeyboardView extends View {
                 String fix = WordEngine.getAutoCorrect(cw);
                 if (fix != null && !fix.equals(cw)) {
                     listener.onReplaceWord(cw.length(), fix + out);
+                    lastAutoOrig = cw;
+                    lastAutoCorrected = fix;
+                    lastAutoSep = out;
+                    undoAutoActive = true;
                 } else {
+                    undoAutoActive = false;
                     if (cw != null && cw.length() >= 2) WordEngine.learnWord(getContext(), cw);
                     listener.onText(out);
                 }
             } else {
+                undoAutoActive = false;
                 if (listener != null) listener.onText(out);
             }
             if (activePanel == PANEL_NONE && shiftState == 1 && mode.equals("abc") && out.length() == 1 && Character.isLetter(out.charAt(0))) {
@@ -1840,20 +1861,24 @@ public class GboardKeyboardView extends View {
             }
             refreshSuggestions();
         } else if (k.type == TYPE_SHIFT) {
+            undoAutoActive = false;
             long now = System.currentTimeMillis();
             if (now - lastShiftTap < 330 && shiftState == 1) shiftState = 2;
             else shiftState = (shiftState == 0) ? 1 : 0;
             lastShiftTap = now;
             buildKeys();
         } else if (k.type == TYPE_MODE) {
+            undoAutoActive = false;
             mode = k.target;
             buildKeys();
         } else if (k.type == TYPE_EMOJI_KEY) {
+            undoAutoActive = false;
             activePanel = (activePanel == PANEL_EMOJI) ? PANEL_NONE : PANEL_EMOJI;
         } else if (k.type == TYPE_SPACE) {
             if (!spaceDragging) {
                 long now = System.currentTimeMillis();
                 if (prefs.isDoubleSpace() && now - lastSpaceTap < 340) {
+                    undoAutoActive = false;
                     if (listener != null) { listener.onBackspace(); listener.onText(". "); }
                     if (prefs.isAutoCap()) { shiftState = 1; buildKeys(); }
                 } else if (prefs.isAutoCorrect() && mode.equals("abc") && activePanel == PANEL_NONE && listener != null) {
@@ -1861,11 +1886,17 @@ public class GboardKeyboardView extends View {
                     String fix = WordEngine.getAutoCorrect(cw);
                     if (fix != null && !fix.equals(cw)) {
                         listener.onReplaceWord(cw.length(), fix + " ");
+                        lastAutoOrig = cw;
+                        lastAutoCorrected = fix;
+                        lastAutoSep = " ";
+                        undoAutoActive = true;
                     } else {
+                        undoAutoActive = false;
                         if (cw != null && cw.length() >= 2) WordEngine.learnWord(getContext(), cw);
                         listener.onText(" ");
                     }
                 } else {
+                    undoAutoActive = false;
                     if (lastSugWord != null && lastSugWord.length() >= 2) {
                         WordEngine.learnWord(getContext(), lastSugWord);
                     }
@@ -1875,6 +1906,7 @@ public class GboardKeyboardView extends View {
                 refreshSuggestions();
             }
         } else if (k.type == TYPE_ENTER) {
+            undoAutoActive = false;
             if (listener != null) listener.onEnter();
             if (prefs.isAutoCap() && shiftState == 0) { shiftState = 1; buildKeys(); }
             refreshSuggestions();

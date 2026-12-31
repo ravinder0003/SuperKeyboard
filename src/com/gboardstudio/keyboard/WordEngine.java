@@ -210,7 +210,12 @@ public class WordEngine {
         boolean cap = Character.isUpperCase(word.charAt(0));
         boolean allCaps = word.length() > 1 && word.equals(word.toUpperCase());
 
-        // 1. Always apply exact common typo / contraction fixes (e.g. "dont" -> "don't", "teh" -> "the")
+        // 1. Always respect user's learned/undone words first!
+        synchronized (WordEngine.class) {
+            if (LEARNED.contains(lw)) return null;
+        }
+
+        // 2. Apply exact common typo / contraction fixes (e.g. "dont" -> "don't", "teh" -> "the")
         String common = COMMON_TYPOS.get(lw);
         if (common != null && !common.equals(word)) {
             if (common.startsWith("I'")) return allCaps ? common.toUpperCase() : common;
@@ -218,8 +223,8 @@ public class WordEngine {
         }
 
         synchronized (WordEngine.class) {
-            // 2. Skip if already a known dictionary or personal word
-            if (WORD_SET.contains(lw) || LEARNED.contains(lw)) return null;
+            // 3. Skip if already a known dictionary word
+            if (WORD_SET.contains(lw)) return null;
 
             // 3. Only auto-correct unknown words with >= 3 letters
             if (lw.length() < 3) return null;
