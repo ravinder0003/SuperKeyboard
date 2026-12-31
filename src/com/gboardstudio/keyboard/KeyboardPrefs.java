@@ -228,6 +228,9 @@ public class KeyboardPrefs {
     public boolean isMicPrompted() { return sp.getBoolean("micPrompted", false); }
     public void setMicPrompted(boolean v) { sp.edit().putBoolean("micPrompted", v).apply(); }
 
+    public boolean isAutoCorrect() { return sp.getBoolean("autoCorrect", true); }
+    public void setAutoCorrect(boolean v) { sp.edit().putBoolean("autoCorrect", v).apply(); }
+
     public String exportJson() {
         try {
             org.json.JSONObject o = new org.json.JSONObject();

@@ -871,7 +871,7 @@ public class GboardKeyboardView extends View {
                 } else if (isPunctKey) {
                     baseColor = theme.keySurface;
                 } else if (k.isFunc) {
-                    baseColor = theme.funcBg;
+                    baseColor = (is3d && !isDarkBg) ? shadeColor(theme.funcBg, -18) : theme.funcBg;
                 } else {
                     baseColor = theme.keySurface;
                 }
@@ -884,11 +884,11 @@ public class GboardKeyboardView extends View {
                         c.translate(0, 1.2f * density);
                     } else if (shadows) {
                         paintFill.setShader(null);
-                        paintFill.setColor(Color.argb(isDarkBg ? 52 : 20, 0, 0, 0));
+                        paintFill.setColor(Color.argb(isDarkBg ? 52 : 24, 0, 0, 0));
                         RectF amb2 = new RectF(k.rect.left - 0.5f * density, k.rect.top + 2.6f * density,
                                 k.rect.right + 0.5f * density, k.rect.bottom + 3.6f * density);
                         c.drawRoundRect(amb2, radius + 0.5f * density, radius + 0.5f * density, paintFill);
-                        paintFill.setColor(shadeColor(baseColor, isDarkBg ? -24 : -38));
+                        paintFill.setColor(shadeColor(baseColor, isDarkBg ? -24 : -42));
                         RectF edge = new RectF(k.rect.left, k.rect.top + 1.8f * density,
                                 k.rect.right, k.rect.bottom + 1.8f * density);
                         c.drawRoundRect(edge, radius, radius, paintFill);
@@ -918,34 +918,34 @@ public class GboardKeyboardView extends View {
                         if (isDown) {
                             c.translate(0, 1.0f * density);
                             paintFill.setShader(null);
-                            paintFill.setColor(shadeColor(baseColor, -10));
+                            paintFill.setColor(shadeColor(baseColor, -14));
                             c.drawRoundRect(k.rect, drawR, drawR, paintFill);
-                            paintBorder.setColor(Color.argb(60, 0, 0, 0));
+                            paintBorder.setColor(Color.argb(65, 0, 0, 0));
                             c.drawRoundRect(k.rect, drawR, drawR, paintBorder);
                             paintBorder.setColor(theme.border);
                         } else {
                             paintFill.setShader(null);
-                            paintFill.setColor(Color.argb(isDarkBg ? 36 : 110, 255, 255, 255));
-                            RectF hl = new RectF(k.rect.left - 1.6f * density, k.rect.top - 1.6f * density,
+                            paintFill.setColor(Color.argb(isDarkBg ? 36 : 165, 255, 255, 255));
+                            RectF hl = new RectF(k.rect.left - 1.8f * density, k.rect.top - 1.8f * density,
                                     k.rect.right - 0.6f * density, k.rect.bottom - 0.6f * density);
                             c.drawRoundRect(hl, drawR, drawR, paintFill);
-                            paintFill.setColor(Color.argb(isDarkBg ? 88 : 38, 0, 0, 0));
-                            RectF sh = new RectF(k.rect.left + 1.4f * density, k.rect.top + 2.0f * density,
-                                    k.rect.right + 2.2f * density, k.rect.bottom + 2.8f * density);
+                            paintFill.setColor(Color.argb(isDarkBg ? 88 : 56, 0, 0, 0));
+                            RectF sh = new RectF(k.rect.left + 1.5f * density, k.rect.top + 2.2f * density,
+                                    k.rect.right + 2.4f * density, k.rect.bottom + 3.0f * density);
                             c.drawRoundRect(sh, drawR, drawR, paintFill);
                             paintFill.setColor(baseColor);
                             c.drawRoundRect(k.rect, drawR, drawR, paintFill);
                             paintFill.setShader(new LinearGradient(k.rect.left, k.rect.top, k.rect.right, k.rect.bottom,
-                                    Color.argb(isLightKey ? 45 : 32, 255, 255, 255),
+                                    Color.argb(isLightKey ? 52 : 32, 255, 255, 255),
                                     Color.argb(isLightKey ? 0 : 20, 0, 0, 0), Shader.TileMode.CLAMP));
                             c.drawRoundRect(k.rect, drawR, drawR, paintFill);
                             paintFill.setShader(null);
                         }
                     } else {
-                        float lipH = "mech".equals(style3d) ? 3.8f * density : 3.0f * density;
+                        float lipH = "mech".equals(style3d) ? 3.9f * density : 3.1f * density;
                         float pressDrop = "mech".equals(style3d) ? 2.8f * density : 2.2f * density;
-                        float shDrop = "mech".equals(style3d) ? 5.2f * density : 4.4f * density;
-                        int lipDelta = isLightKey ? ("mech".equals(style3d) ? -42 : -30) : ("mech".equals(style3d) ? -58 : -44);
+                        float shDrop = "mech".equals(style3d) ? 5.4f * density : 4.6f * density;
+                        int lipDelta = isLightKey ? ("mech".equals(style3d) ? -58 : -46) : ("mech".equals(style3d) ? -58 : -44);
 
                         if (isDown) {
                             c.translate(0, pressDrop);
@@ -956,13 +956,13 @@ public class GboardKeyboardView extends View {
                         } else {
                             // Soft 2-layer diffused ambient drop shadow matching HD HTML preview
                             paintFill.setShader(null);
-                            paintFill.setColor(Color.argb(isDarkBg ? 52 : 18, 0, 0, 0));
+                            paintFill.setColor(Color.argb(isDarkBg ? 54 : 26, 0, 0, 0));
                             RectF shOuter = new RectF(k.rect.left - 0.8f * density, k.rect.top + shDrop,
-                                    k.rect.right + 0.8f * density, k.rect.bottom + shDrop + 1.2f * density);
+                                    k.rect.right + 0.8f * density, k.rect.bottom + shDrop + 1.4f * density);
                             c.drawRoundRect(shOuter, drawR + 0.8f * density, drawR + 0.8f * density, paintFill);
-                            paintFill.setColor(Color.argb(isDarkBg ? 74 : 28, 0, 0, 0));
+                            paintFill.setColor(Color.argb(isDarkBg ? 76 : 46, 0, 0, 0));
                             RectF shInner = new RectF(k.rect.left, k.rect.top + lipH + 1.0f * density,
-                                    k.rect.right, k.rect.bottom + lipH + 1.4f * density);
+                                    k.rect.right, k.rect.bottom + lipH + 1.5f * density);
                             c.drawRoundRect(shInner, drawR, drawR, paintFill);
                         }
 
@@ -1811,13 +1811,26 @@ public class GboardKeyboardView extends View {
         }
         if (k.type == TYPE_CHAR) {
             String out = k.label;
+            boolean isPunctCommit = activePanel == PANEL_NONE && mode.equals("abc")
+                    && (".".equals(out) || ",".equals(out) || "!".equals(out) || "?".equals(out) || ";".equals(out) || ":".equals(out));
             if (k.target != null && k.target.startsWith("emoji:")) out = k.target.substring(6);
             else if (k.target != null && k.target.startsWith("clip:")) { out = k.target.substring(5); activePanel = PANEL_NONE; }
             else if (prefs.isAutoSpace() && activePanel == PANEL_NONE && !mode.equals("numpad")
                     && (out.equals(",") || out.equals("!") || out.equals("?") || out.equals(";") || out.equals(":"))) {
                 out = out + " ";
             }
-            if (listener != null) listener.onText(out);
+            if (isPunctCommit && prefs.isAutoCorrect() && listener != null) {
+                String cw = listener.getCurrentWord();
+                String fix = WordEngine.getAutoCorrect(cw);
+                if (fix != null && !fix.equals(cw)) {
+                    listener.onReplaceWord(cw.length(), fix + out);
+                } else {
+                    if (cw != null && cw.length() >= 2) WordEngine.learnWord(getContext(), cw);
+                    listener.onText(out);
+                }
+            } else {
+                if (listener != null) listener.onText(out);
+            }
             if (activePanel == PANEL_NONE && shiftState == 1 && mode.equals("abc") && out.length() == 1 && Character.isLetter(out.charAt(0))) {
                 shiftState = 0;
                 buildKeys();
@@ -1839,14 +1852,23 @@ public class GboardKeyboardView extends View {
             activePanel = (activePanel == PANEL_EMOJI) ? PANEL_NONE : PANEL_EMOJI;
         } else if (k.type == TYPE_SPACE) {
             if (!spaceDragging) {
-                if (lastSugWord != null && lastSugWord.length() >= 2) {
-                    WordEngine.learnWord(getContext(), lastSugWord);
-                }
                 long now = System.currentTimeMillis();
                 if (prefs.isDoubleSpace() && now - lastSpaceTap < 340) {
                     if (listener != null) { listener.onBackspace(); listener.onText(". "); }
                     if (prefs.isAutoCap()) { shiftState = 1; buildKeys(); }
+                } else if (prefs.isAutoCorrect() && mode.equals("abc") && activePanel == PANEL_NONE && listener != null) {
+                    String cw = listener.getCurrentWord();
+                    String fix = WordEngine.getAutoCorrect(cw);
+                    if (fix != null && !fix.equals(cw)) {
+                        listener.onReplaceWord(cw.length(), fix + " ");
+                    } else {
+                        if (cw != null && cw.length() >= 2) WordEngine.learnWord(getContext(), cw);
+                        listener.onText(" ");
+                    }
                 } else {
+                    if (lastSugWord != null && lastSugWord.length() >= 2) {
+                        WordEngine.learnWord(getContext(), lastSugWord);
+                    }
                     if (listener != null) listener.onText(" ");
                 }
                 lastSpaceTap = now;

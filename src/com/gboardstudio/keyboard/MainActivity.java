@@ -1052,6 +1052,7 @@ public class MainActivity extends Activity implements GboardKeyboardView.Listene
     private void renderTextPage() {
         LinearLayout card = makeCard();
         card.setPadding(px(14), px(6), px(14), px(10));
+        card.addView(toggleRow("Auto-Correct (Space & Punctuation)", prefs.isAutoCorrect(), v -> prefs.setAutoCorrect(v)));
         card.addView(toggleRow("Word Suggestions Strip", prefs.isSuggestions(), v -> prefs.setSuggestions(v)));
         card.addView(toggleRow("Auto-Space (Punctuation & Missing Spaces)", prefs.isAutoSpace(), v -> prefs.setAutoSpace(v)));
         card.addView(toggleRow("Auto-Capitalization", prefs.isAutoCap(), v -> prefs.setAutoCap(v)));

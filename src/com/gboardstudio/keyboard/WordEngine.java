@@ -28,16 +28,40 @@ public class WordEngine {
     };
 
     private static final List<String> ALL_WORDS = new ArrayList<>();
+    private static final Set<String> WORD_SET = new HashSet<>(12000);
     @SuppressWarnings("unchecked")
     private static final List<String>[] BUCKETS = new ArrayList[26];
     private static final List<String> LEARNED = new ArrayList<>();
     private static final Map<String, String[]> BIGRAMS = new HashMap<>();
+    private static final Map<String, String> COMMON_TYPOS = new HashMap<>();
     private static volatile boolean initialized = false;
     private static volatile boolean loading = false;
 
     static {
         for (int i = 0; i < 26; i++) BUCKETS[i] = new ArrayList<>();
         for (String w : FALLBACK_WORDS) addToBuckets(w);
+
+        String[][] typos = {
+            {"teh","the"},{"hte","the"},{"adn","and"},{"taht","that"},{"waht","what"},
+            {"wiht","with"},{"jsut","just"},{"becuase","because"},{"beacuse","because"},
+            {"recieve","receive"},{"beleive","believe"},{"seperate","separate"},
+            {"definately","definitely"},{"occured","occurred"},{"untill","until"},
+            {"thier","their"},{"freind","friend"},{"goverment","government"},
+            {"adress","address"},{"tommorow","tomorrow"},{"tomorow","tomorrow"},
+            {"langauge","language"},{"hellp","hello"},{"helo","hello"},{"hllo","hello"},
+            {"thnks","thanks"},{"thnx","thanks"},{"thx","thanks"},{"plz","please"},{"pls","please"},
+            {"dont","don't"},{"cant","can't"},{"wont","won't"},{"didnt","didn't"},
+            {"doesnt","doesn't"},{"isnt","isn't"},{"wasnt","wasn't"},{"werent","weren't"},
+            {"havent","haven't"},{"hasnt","hasn't"},{"shouldnt","shouldn't"},
+            {"couldnt","couldn't"},{"wouldnt","wouldn't"},{"im","I'm"},{"ive","I've"},
+            {"ill","I'll"},{"youre","you're"},{"theyre","they're"},{"thats","that's"},
+            {"whats","what's"},{"lets","let's"},{"does","does"},{"yuo","you"},
+            {"fomr","from"},{"abotu","about"},{"hwat","what"},{"wher","where"},
+            {"gud","good"},{"bcz","because"},{"bcoz","because"},{"msg","message"},
+            {"nahii","nahi"},{"nhi","nahi"},{"kaese","kaise"},{"bahot","bahut"},
+            {"accha","acha"},{"badiya","badhiya"}
+        };
+        for (String[] pair : typos) COMMON_TYPOS.put(pair[0], pair[1]);
 
         // High-frequency next-word bigrams (English + Hinglish)
         BIGRAMS.put("i", new String[]{"am", "have", "will"});
@@ -117,6 +141,8 @@ public class WordEngine {
                     LEARNED.addAll(newLearned);
                     ALL_WORDS.clear();
                     ALL_WORDS.addAll(loadedAll);
+                    WORD_SET.clear();
+                    WORD_SET.addAll(seen);
                     for (int i = 0; i < 26; i++) {
                         BUCKETS[i].clear();
                         BUCKETS[i].addAll(loadedBuckets[i]);
@@ -155,6 +181,7 @@ public class WordEngine {
     private static void addToBuckets(String w) {
         String lw = w.toLowerCase();
         ALL_WORDS.add(lw);
+        WORD_SET.add(lw);
         char c = lw.charAt(0);
         if (c >= 'a' && c <= 'z') BUCKETS[c - 'a'].add(lw);
     }
@@ -169,6 +196,65 @@ public class WordEngine {
         return out;
     }
 
+    /**
+     * Returns a high-confidence auto-correction for a completed word (on Space or punctuation),
+     * or null if the word is already valid / no confident match exists.
+     */
+    public static String getAutoCorrect(String word) {
+        if (word == null || word.length() < 2 || word.length() > 24) return null;
+        for (int i = 0; i < word.length(); i++) {
+            char c = word.charAt(i);
+            if (!Character.isLetter(c) && c != '\'') return null;
+        }
+        String lw = word.toLowerCase();
+        boolean cap = Character.isUpperCase(word.charAt(0));
+        boolean allCaps = word.length() > 1 && word.equals(word.toUpperCase());
+
+        // 1. Always apply exact common typo / contraction fixes (e.g. "dont" -> "don't", "teh" -> "the")
+        String common = COMMON_TYPOS.get(lw);
+        if (common != null && !common.equals(word)) {
+            if (common.startsWith("I'")) return allCaps ? common.toUpperCase() : common;
+            return formatCase(common, cap, allCaps);
+        }
+
+        synchronized (WordEngine.class) {
+            // 2. Skip if already a known dictionary or personal word
+            if (WORD_SET.contains(lw) || LEARNED.contains(lw)) return null;
+
+            // 3. Only auto-correct unknown words with >= 3 letters
+            if (lw.length() < 3) return null;
+
+            // 4. Missing-space split (e.g. "howare" -> "how are")
+            String split = trySplitMissingSpace(lw);
+            if (split != null) return formatCase(split, cap, allCaps);
+
+            // 5. Closest high-frequency 1-edit match in same first-letter bucket
+            char first = lw.charAt(0);
+            if (first >= 'a' && first <= 'z') {
+                List<String> bucket = BUCKETS[first - 'a'];
+                int checked = 0;
+                for (String w : bucket) {
+                    if (Math.abs(w.length() - lw.length()) > 1) continue;
+                    if (editDistanceAtMost1(lw, w)) {
+                        return formatCase(w, cap, allCaps);
+                    }
+                    if (++checked > 2000) break;
+                }
+            }
+
+            // 6. Check top 1,500 words across all buckets (catches swapped first letters like "hte" -> "the")
+            int limit = Math.min(ALL_WORDS.size(), 1500);
+            for (int i = 0; i < limit; i++) {
+                String w = ALL_WORDS.get(i);
+                if (Math.abs(w.length() - lw.length()) > 1) continue;
+                if (editDistanceAtMost1(lw, w)) {
+                    return formatCase(w, cap, allCaps);
+                }
+            }
+        }
+        return null;
+    }
+
     public static List<String> suggest(String prefix) {
         List<String> out = new ArrayList<>();
         if (prefix == null || prefix.isEmpty()) return out;
@@ -179,6 +265,12 @@ public class WordEngine {
 
         LinkedHashSet<String> matches = new LinkedHashSet<>();
 
+        // 0. Exact common typo / contraction fix first
+        String common = COMMON_TYPOS.get(lp);
+        if (common != null) {
+            matches.add(common.startsWith("I'") ? (allCaps ? common.toUpperCase() : common) : formatCase(common, cap, allCaps));
+        }
+
         synchronized (WordEngine.class) {
             // 1. Personal learned words first
             for (String w : LEARNED) {
@@ -188,7 +280,12 @@ public class WordEngine {
                 }
             }
 
-            // 2. Frequency-ranked prefix matches from 10k dictionary
+            // 2. Exact dictionary match comes right before longer completions
+            if (matches.size() < 3 && WORD_SET.contains(lp)) {
+                matches.add(formatCase(lp, cap, allCaps));
+            }
+
+            // 3. Frequency-ranked prefix matches from 10k dictionary
             if (matches.size() < 3) {
                 char first = lp.charAt(0);
                 if (first >= 'a' && first <= 'z') {
@@ -202,7 +299,7 @@ public class WordEngine {
                 }
             }
 
-            // 3. Fuzzy 1-edit typo correction (e.g., "teh" -> "the", "hellp" -> "hello")
+            // 4. Fuzzy 1-edit typo correction (same first-letter bucket, deeper scan)
             if (matches.size() < 3 && lp.length() >= 3 && lp.length() <= 16) {
                 char first = lp.charAt(0);
                 if (first >= 'a' && first <= 'z') {
@@ -214,7 +311,20 @@ public class WordEngine {
                             matches.add(formatCase(w, cap, allCaps));
                             if (matches.size() >= 3) break;
                         }
-                        if (++checked > 800) break;
+                        if (++checked > 2000) break;
+                    }
+                }
+            }
+
+            // 5. Fallback cross-bucket 1-edit search for first-letter typos
+            if (matches.isEmpty() && lp.length() >= 3 && lp.length() <= 12) {
+                int limit = Math.min(ALL_WORDS.size(), 1500);
+                for (int i = 0; i < limit; i++) {
+                    String w = ALL_WORDS.get(i);
+                    if (Math.abs(w.length() - lp.length()) > 1) continue;
+                    if (editDistanceAtMost1(lp, w)) {
+                        matches.add(formatCase(w, cap, allCaps));
+                        if (matches.size() >= 3) break;
                     }
                 }
             }
