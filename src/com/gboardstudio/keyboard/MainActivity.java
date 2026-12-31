@@ -39,10 +39,12 @@ public class MainActivity extends Activity implements GboardKeyboardView.Listene
     private static final int PAGE_TEXT = 6;
     private static final int PAGE_VOICE = 7;
     private static final int PAGE_PRESETS = 8;
+    private static final int PAGE_UPDATES = 9;
 
     private KeyboardPrefs prefs;
     private ClipboardStore clipboardStore;
     private VoiceController voiceController;
+    private UpdateChecker.ReleaseInfo cachedUpdate = null;
     private GboardKeyboardView previewKeyboard;
     private EditText testInput;
     private LinearLayout header;
@@ -196,6 +198,20 @@ public class MainActivity extends Activity implements GboardKeyboardView.Listene
 
         setContentView(root);
         openPage(currentPage);
+
+        // Background auto-check for updates (max once every 12 hours)
+        long now = System.currentTimeMillis();
+        if (now - prefs.getLastUpdateCheckMs() > 12L * 60L * 60L * 1000L) {
+            prefs.setLastUpdateCheckMs(now);
+            UpdateChecker.checkAsync(this, (info, error) -> {
+                if (info != null && info.updateAvailable) {
+                    runOnUiThread(() -> {
+                        cachedUpdate = info;
+                        if (currentPage == PAGE_HOME) openPage(PAGE_HOME);
+                    });
+                }
+            });
+        }
     }
 
     private void showPreviewKeyboard() {
@@ -265,6 +281,7 @@ public class MainActivity extends Activity implements GboardKeyboardView.Listene
             case PAGE_TEXT: renderTextPage(); break;
             case PAGE_VOICE: renderVoicePage(); break;
             case PAGE_PRESETS: renderPresetsPage(); break;
+            case PAGE_UPDATES: renderUpdatesPage(); break;
         }
         contentScroll.scrollTo(0, 0);
         if (previewKeyboard != null) previewKeyboard.reload();
@@ -277,12 +294,12 @@ public class MainActivity extends Activity implements GboardKeyboardView.Listene
             titleBox.setOrientation(LinearLayout.VERTICAL);
             titleBox.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             TextView title = new TextView(this);
-            title.setText("Gboard Studio");
+            title.setText("SuperKeyboard");
             title.setTextSize(19f);
             title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
             title.setTextColor(fgPrimary());
             TextView sub = new TextView(this);
-            sub.setText("v4.12.0 · Keyboard Settings");
+            sub.setText("v" + UpdateChecker.getCurrentVersion(this) + " · Keyboard Settings");
             sub.setTextSize(11.5f);
             sub.setTextColor(fgSecondary());
             titleBox.addView(title);
@@ -306,14 +323,15 @@ public class MainActivity extends Activity implements GboardKeyboardView.Listene
     private String pageTitle(int page) {
         switch (page) {
             case PAGE_LANGUAGES: return "Languages";
-            case PAGE_THEMES: return "Theme (20 Themes)";
+            case PAGE_THEMES: return "Theme (28 Themes)";
             case PAGE_SPACING: return "Size & 4-Way Spacing";
             case PAGE_ANIMATIONS: return "Typing Animations";
             case PAGE_PREFS: return "Preferences";
             case PAGE_TEXT: return "Text Correction & Glide";
             case PAGE_VOICE: return "Voice Typing";
             case PAGE_PRESETS: return "Presets & Backup";
-            default: return "Gboard Studio";
+            case PAGE_UPDATES: return "App Updates";
+            default: return "SuperKeyboard";
         }
     }
 
@@ -325,10 +343,41 @@ public class MainActivity extends Activity implements GboardKeyboardView.Listene
                 ? "Translate → " + prefs.getVoiceOutputLang()
                 : "Inline Toolbar";
 
+        // Auto-detected update banner
+        if (cachedUpdate != null && cachedUpdate.updateAvailable) {
+            LinearLayout banner = new LinearLayout(this);
+            banner.setOrientation(LinearLayout.HORIZONTAL);
+            banner.setGravity(Gravity.CENTER_VERTICAL);
+            banner.setPadding(px(14), px(11), px(14), px(11));
+            GradientDrawable bBg = new GradientDrawable();
+            bBg.setColor(Color.parseColor(darkUi ? "#064E3B" : "#ECFDF5"));
+            bBg.setCornerRadius(px(14));
+            bBg.setStroke(px(1), Color.parseColor(darkUi ? "#10B981" : "#6EE7B7"));
+            banner.setBackground(bBg);
+
+            TextView bt = new TextView(this);
+            bt.setText("🚀 Update " + cachedUpdate.tag + " available — Tap to download & install");
+            bt.setTextSize(13f);
+            bt.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            bt.setTextColor(Color.parseColor(darkUi ? "#A7F3D0" : "#065F46"));
+            bt.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            banner.addView(bt);
+
+            banner.setOnClickListener(v -> openPage(PAGE_UPDATES));
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            blp.bottomMargin = px(8);
+            contentContainer.addView(banner, blp);
+        }
+
+        String updateSub = (cachedUpdate != null && cachedUpdate.updateAvailable)
+                ? "Update available: " + cachedUpdate.tag
+                : "Installed v" + UpdateChecker.getCurrentVersion(this) + " · GitHub Releases";
+
         LinearLayout card = makeCard();
         card.addView(menuRow("🌐", "#E0F2FE", "Languages", lang.name + " · Hold Space to switch", PAGE_LANGUAGES));
         card.addView(rowDivider());
-        card.addView(menuRow("🎨", "#FCE7F3", "Theme", th.name + " · 20 themes (Gboard, iOS, Samsung, GitHub)", PAGE_THEMES));
+        card.addView(menuRow("🎨", "#FCE7F3", "Theme", th.name + " · 28 themes (Gboard, iOS, Samsung, Xperia, OEM)", PAGE_THEMES));
         card.addView(rowDivider());
         card.addView(menuRow("⤢", "#DCFCE7", "Size & 4-Way Spacing",
                 "W" + prefs.getWidthPct() + "% · H" + prefs.getKeyHeightDp() + "dp · Gaps T" + prefs.getGapTopDp() + "/B" + prefs.getGapBottomDp() + " L" + prefs.getGapLeftDp() + "/R" + prefs.getGapRightDp(),
@@ -336,14 +385,182 @@ public class MainActivity extends Activity implements GboardKeyboardView.Listene
         card.addView(rowDivider());
         card.addView(menuRow("✨", "#FEF3C7", "Typing Animations", anim + " effect · Tap keys below to test", PAGE_ANIMATIONS));
         card.addView(rowDivider());
-        card.addView(menuRow("⚙", "#E5E7EB", "Preferences", "Number row, hints, sound, haptics, comma/period", PAGE_PREFS));
+        card.addView(menuRow("⚙", "#E5E7EB", "Preferences", "UI theme, number row, hints, sound, haptics", PAGE_PREFS));
         card.addView(rowDivider());
         card.addView(menuRow("✎", "#EDE9FE", "Text Correction & Glide", "Suggestions, auto-space, auto-cap, swipe typing", PAGE_TEXT));
         card.addView(rowDivider());
         card.addView(menuRow("🎤", "#FEE2E2", "Voice Typing", voiceSub + " · " + lang.localeTag, PAGE_VOICE));
         card.addView(rowDivider());
-        card.addView(menuRow("💾", "#CCFBF1", "Presets & Backup", "Quick layouts, reset defaults, copy JSON", PAGE_PRESETS));
+        card.addView(menuRow("💾", "#CCFBF1", "Presets & Backup", "Quick layouts, reset defaults, export JSON", PAGE_PRESETS));
+        card.addView(rowDivider());
+        card.addView(menuRow("🚀", "#DBEAFE", "Updates", updateSub, PAGE_UPDATES));
         contentContainer.addView(card);
+    }
+
+    private void renderUpdatesPage() {
+        String current = UpdateChecker.getCurrentVersion(this);
+        LinearLayout card = makeCard();
+        card.setPadding(px(14), px(10), px(14), px(14));
+
+        card.addView(sectionLabel("Installed Version"));
+        TextView curTv = new TextView(this);
+        curTv.setText("SuperKeyboard v" + current);
+        curTv.setTextSize(16f);
+        curTv.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        curTv.setTextColor(fgPrimary());
+        curTv.setPadding(px(2), 0, 0, px(2));
+        card.addView(curTv);
+        card.addView(helperText("Source: github.com/" + UpdateChecker.REPO));
+
+        TextView statusBox = new TextView(this);
+        statusBox.setTextSize(12.5f);
+        statusBox.setPadding(px(12), px(10), px(12), px(10));
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = px(6);
+        slp.bottomMargin = px(6);
+        statusBox.setLayoutParams(slp);
+
+        TextView notesTv = new TextView(this);
+        notesTv.setTextSize(12f);
+        notesTv.setTextColor(fgBody());
+        notesTv.setPadding(px(4), px(4), px(4), px(8));
+        notesTv.setVisibility(View.GONE);
+
+        Button downloadBtn = fullWidthAction("Download & Install Update", () -> {});
+        downloadBtn.setVisibility(View.GONE);
+
+        Runnable applyInfo = () -> {
+            if (cachedUpdate == null) {
+                statusBox.setVisibility(View.GONE);
+                notesTv.setVisibility(View.GONE);
+                downloadBtn.setVisibility(View.GONE);
+                return;
+            }
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(px(10));
+            if (cachedUpdate.updateAvailable) {
+                bg.setColor(Color.parseColor(darkUi ? "#064E3B" : "#ECFDF5"));
+                bg.setStroke(px(1), Color.parseColor(darkUi ? "#10B981" : "#6EE7B7"));
+                statusBox.setBackground(bg);
+                statusBox.setTextColor(Color.parseColor(darkUi ? "#A7F3D0" : "#065F46"));
+                String sizeTxt = cachedUpdate.apkSize > 0
+                        ? " (" + (cachedUpdate.apkSize / 1024) + " KB)"
+                        : "";
+                statusBox.setText("New update available: " + cachedUpdate.tag + sizeTxt);
+                statusBox.setVisibility(View.VISIBLE);
+
+                if (cachedUpdate.notes != null && !cachedUpdate.notes.isEmpty()) {
+                    notesTv.setText("What's New:\n" + cachedUpdate.notes);
+                    notesTv.setVisibility(View.VISIBLE);
+                } else {
+                    notesTv.setVisibility(View.GONE);
+                }
+
+                if (cachedUpdate.apkUrl != null && !cachedUpdate.apkUrl.isEmpty()) {
+                    downloadBtn.setText("Download & Install " + cachedUpdate.tag);
+                    downloadBtn.setVisibility(View.VISIBLE);
+                    downloadBtn.setEnabled(true);
+                    downloadBtn.setOnClickListener(v -> {
+                        downloadBtn.setEnabled(false);
+                        downloadBtn.setText("Downloading… 0%");
+                        UpdateChecker.downloadApkAsync(this, cachedUpdate.apkUrl, new UpdateChecker.DownloadCallback() {
+                            @Override public void onProgress(int pct) {
+                                runOnUiThread(() -> downloadBtn.setText("Downloading… " + pct + "%"));
+                            }
+                            @Override public void onDone(java.io.File apkFile, String error) {
+                                runOnUiThread(() -> {
+                                    downloadBtn.setEnabled(true);
+                                    if (error != null) {
+                                        downloadBtn.setText("Retry Download");
+                                        Toast.makeText(MainActivity.this, error, Toast.LENGTH_LONG).show();
+                                    } else {
+                                        downloadBtn.setText("Install " + cachedUpdate.tag);
+                                        try {
+                                            UpdateChecker.installApk(MainActivity.this);
+                                        } catch (Exception e) {
+                                            Toast.makeText(MainActivity.this, "Installer error: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                                        }
+                                    }
+                                });
+                            }
+                        });
+                    });
+                } else {
+                    downloadBtn.setVisibility(View.GONE);
+                }
+            } else {
+                bg.setColor(Color.parseColor(darkUi ? "#1E293B" : "#EEF2FF"));
+                bg.setStroke(px(1), Color.parseColor(darkUi ? "#3B82F6" : "#C7D2FE"));
+                statusBox.setBackground(bg);
+                statusBox.setTextColor(Color.parseColor(darkUi ? "#93C5FD" : "#3730A3"));
+                statusBox.setText("✓ You're up to date! (Latest: " + cachedUpdate.tag + ")");
+                statusBox.setVisibility(View.VISIBLE);
+                notesTv.setVisibility(View.GONE);
+                downloadBtn.setVisibility(View.GONE);
+            }
+        };
+
+        card.addView(fullWidthAction("Check for Updates", () -> {
+            GradientDrawable pendingBg = new GradientDrawable();
+            pendingBg.setColor(Color.parseColor(darkUi ? "#1E293B" : "#EEF2FF"));
+            pendingBg.setCornerRadius(px(10));
+            statusBox.setBackground(pendingBg);
+            statusBox.setTextColor(Color.parseColor(darkUi ? "#93C5FD" : "#3730A3"));
+            statusBox.setText("Checking GitHub Releases…");
+            statusBox.setVisibility(View.VISIBLE);
+            notesTv.setVisibility(View.GONE);
+            downloadBtn.setVisibility(View.GONE);
+
+            prefs.setLastUpdateCheckMs(System.currentTimeMillis());
+            UpdateChecker.checkAsync(this, (info, error) -> runOnUiThread(() -> {
+                if (error != null) {
+                    GradientDrawable errBg = new GradientDrawable();
+                    errBg.setColor(Color.parseColor(darkUi ? "#450A0A" : "#FEF2F2"));
+                    errBg.setStroke(px(1), Color.parseColor(darkUi ? "#EF4444" : "#FCA5A5"));
+                    errBg.setCornerRadius(px(10));
+                    statusBox.setBackground(errBg);
+                    statusBox.setTextColor(Color.parseColor(darkUi ? "#FECACA" : "#991B1B"));
+                    statusBox.setText(error);
+                    statusBox.setVisibility(View.VISIBLE);
+                } else {
+                    cachedUpdate = info;
+                    applyInfo.run();
+                }
+            }));
+        }));
+
+        card.addView(statusBox);
+        card.addView(notesTv);
+        card.addView(downloadBtn);
+
+        card.addView(fullWidthAction("Open GitHub Releases Page", () -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(UpdateChecker.RELEASES_PAGE)));
+            } catch (Exception e) {
+                Toast.makeText(this, "Could not open browser", Toast.LENGTH_SHORT).show();
+            }
+        }));
+
+        card.addView(helperText("Auto-checks every 12 hours when Settings opens. Updates keep all your saved settings and themes."));
+        contentContainer.addView(card);
+        applyInfo.run();
+
+        contentContainer.addView(spacer(10));
+        LinearLayout creditsCard = makeCard();
+        creditsCard.setPadding(px(14), px(10), px(14), px(14));
+        creditsCard.addView(sectionLabel("Credits & Acknowledgements"));
+        creditsCard.addView(helperText(
+                "• Created & directed by ravinder0003 — idea, testing, design feedback, and time invested.\n"
+                + "• Built with Google Antigravity, inspired by Google Gboard as the starting point, using the Android SDK.\n\n"
+                + "GitHub Theme Palettes:\n"
+                + "• HeliBoard (theming inspiration)\n"
+                + "• Catppuccin (Mocha & Latte)\n"
+                + "• Tokyo Night, Dracula, Nord, Gruvbox, Rosé Pine\n\n"
+                + "OEM Design Inspirations:\n"
+                + "• Sony Xperia, Samsung One UI, Apple iOS, BlackBerry, HTC Sense, Nothing OS, OnePlus OxygenOS, LG, SwiftKey.\n\n"
+                + "Optional Voice AI: Google Gemini API & Groq API."));
+        contentContainer.addView(creditsCard);
     }
 
     private void renderLanguagesPage() {

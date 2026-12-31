@@ -38,3 +38,19 @@ Requires Android SDK build-tools 35.0.0, platform `android-35`, OpenJDK 17+, and
 chmod +x build.sh
 ./build.sh
 ```
+
+## Credits & Acknowledgements
+
+- **Creator & Product Direction:** [**ravinder0003**](https://github.com/ravinder0003) — idea, design feedback, testing, and countless hours iterating on every detail.
+- **AI Pair Programming & Base Inspiration:** **Google** — for **Antigravity** (AI coding assistant), **Gboard** (starting point & layout inspiration), Android SDK, and Google Translate / Speech APIs.
+- **Open-Source Community & GitHub Theme Palettes:**
+  - **HeliBoard** — Android keyboard UX & theming inspiration
+  - **Catppuccin** (`catppuccin/catppuccin`) — Mocha & Latte palettes
+  - **Tokyo Night** (`enkia/tokyo-night-vscode-theme`)
+  - **Dracula** (`dracula/dracula-theme`)
+  - **Nord** (`nordtheme/nord`)
+  - **Gruvbox** (`morhetz/gruvbox`)
+  - **Rosé Pine** (`rose-pine/rose-pine-theme`)
+- **OEM Keyboard Design Inspirations:** Sony Xperia, Samsung One UI, Apple iOS, BlackBerry, HTC Sense, Nothing OS, OnePlus OxygenOS, LG, and Microsoft SwiftKey.
+- **Optional AI Voice Refinement Providers:** Google AI Studio (Gemini API) & Groq API.
+

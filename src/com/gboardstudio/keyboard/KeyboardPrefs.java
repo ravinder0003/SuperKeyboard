@@ -222,6 +222,9 @@ public class KeyboardPrefs {
     public String getKey3dStyle() { return sp.getString("key3dStyle", "flat"); }
     public void setKey3dStyle(String v) { sp.edit().putString("key3dStyle", v == null ? "flat" : v).apply(); }
 
+    public long getLastUpdateCheckMs() { return sp.getLong("lastUpdateCheckMs", 0L); }
+    public void setLastUpdateCheckMs(long v) { sp.edit().putLong("lastUpdateCheckMs", v).apply(); }
+
     public String exportJson() {
         try {
             org.json.JSONObject o = new org.json.JSONObject();
