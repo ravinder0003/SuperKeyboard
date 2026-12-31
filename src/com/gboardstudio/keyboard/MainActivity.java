@@ -993,7 +993,7 @@ public class MainActivity extends Activity implements GboardKeyboardView.Listene
             Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
             intent.setType("application/json");
-            intent.putExtra(Intent.EXTRA_TITLE, "gboard-studio-config.json");
+            intent.putExtra(Intent.EXTRA_TITLE, "superkeyboard-config.json");
             startActivityForResult(intent, 201);
         }));
         card.addView(fullWidthAction("Import Config JSON from File…", () -> {

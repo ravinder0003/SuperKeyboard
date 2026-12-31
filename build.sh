@@ -28,8 +28,8 @@ cp "$OUT/unsigned.apk" "$OUT/withdex.apk"
   --ks-pass pass:android \
   --key-pass pass:android \
   --ks-key-alias androiddebugkey \
-  --out "$PROJ/GboardStudio-v${VER}.apk" \
+  --out "$PROJ/SuperKeyboard-v${VER}.apk" \
   "$OUT/aligned.apk"
 
-"$BT/apksigner" verify --verbose "$PROJ/GboardStudio-v${VER}.apk" | head -n 6
-ls -lh "$PROJ/GboardStudio-v${VER}.apk"
+"$BT/apksigner" verify --verbose "$PROJ/SuperKeyboard-v${VER}.apk" | head -n 6
+ls -lh "$PROJ/SuperKeyboard-v${VER}.apk"

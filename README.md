@@ -1,8 +1,8 @@
-# SuperKeyboard (Gboard Studio)
+# SuperKeyboard
 
 A standalone native Android `InputMethodService` keyboard (`com.gboardstudio.keyboard`) with **28 themes**, **Raised 2D + 4 tactile 3D keycap styles**, **independent 4-way key spacing & padding**, **multi-language cycling**, **inline voice typing with optional AI refinement**, and **Gboard-style sub-menu Settings**.
 
-> **Download the latest APK** from the [Releases](https://github.com/ravinder0003/SuperKeyboard/releases) page (`GboardStudio-v4.12.0.apk`, 129 KB, Android 8.0+ / API 26+).
+> **Download the latest APK** from the [Releases](https://github.com/ravinder0003/SuperKeyboard/releases) page (`SuperKeyboard-v4.14.0.apk`, ~137 KB, Android 8.0+ / API 26+).
 
 ## Features
 
