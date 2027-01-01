@@ -17,6 +17,7 @@ import android.os.Bundle;
 import android.provider.Settings;
 import android.text.Editable;
 import android.text.InputType;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -31,6 +32,11 @@ import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 
 public class MainActivity extends Activity implements GboardKeyboardView.Listener, VoiceController.Host {
     private static final int PAGE_HOME = 0;
@@ -44,6 +50,7 @@ public class MainActivity extends Activity implements GboardKeyboardView.Listene
     private static final int PAGE_PRESETS = 8;
     private static final int PAGE_UPDATES = 9;
     private static final int PAGE_SETUP = 10;
+    private static final int PAGE_OFFLINE_LANGS = 11;
 
     private KeyboardPrefs prefs;
     private ClipboardStore clipboardStore;
@@ -57,6 +64,10 @@ public class MainActivity extends Activity implements GboardKeyboardView.Listene
     private int currentPage = PAGE_HOME;
     private float dp;
     private boolean darkUi;
+    private String offlineLangQuery = "";
+    private final Map<String, Integer> activeTinyDownloads = new HashMap<>();
+    private final Map<String, String> tinyDownloadErrors = new HashMap<>();
+    private Runnable refreshOfflineListCallback = null;
 
     private boolean resolveDarkUi() {
         String mode = prefs.getUiMode();
@@ -337,6 +348,8 @@ public class MainActivity extends Activity implements GboardKeyboardView.Listene
     public void onBackPressed() {
         if (previewKeyboard != null && previewKeyboard.getVisibility() == View.VISIBLE) {
             hidePreviewKeyboard();
+        } else if (currentPage == PAGE_OFFLINE_LANGS) {
+            openPage(PAGE_VOICE);
         } else if (currentPage != PAGE_HOME && currentPage != PAGE_SETUP) {
             openPage(PAGE_HOME);
         } else {
@@ -346,6 +359,9 @@ public class MainActivity extends Activity implements GboardKeyboardView.Listene
 
     private void openPage(int page) {
         currentPage = page;
+        if (page != PAGE_OFFLINE_LANGS) {
+            refreshOfflineListCallback = null;
+        }
         renderHeader();
         contentContainer.removeAllViews();
         switch (page) {
@@ -360,6 +376,7 @@ public class MainActivity extends Activity implements GboardKeyboardView.Listene
             case PAGE_PRESETS: renderPresetsPage(); break;
             case PAGE_UPDATES: renderUpdatesPage(); break;
             case PAGE_SETUP: renderSetupPage(); break;
+            case PAGE_OFFLINE_LANGS: renderOfflineLangsPage(); break;
         }
         contentScroll.scrollTo(0, 0);
         if (previewKeyboard != null) previewKeyboard.reload();
@@ -387,7 +404,8 @@ public class MainActivity extends Activity implements GboardKeyboardView.Listene
             header.addView(titleBox);
         } else {
             Button back = pillBtn("← Back", darkUi ? "#283240" : "#EEF2F6", darkUi ? "#E5E7EB" : "#1F2937");
-            back.setOnClickListener(v -> openPage(PAGE_HOME));
+            final int backTarget = currentPage == PAGE_OFFLINE_LANGS ? PAGE_VOICE : PAGE_HOME;
+            back.setOnClickListener(v -> openPage(backTarget));
             header.addView(back);
 
             TextView title = new TextView(this);
@@ -412,6 +430,7 @@ public class MainActivity extends Activity implements GboardKeyboardView.Listene
             case PAGE_PRESETS: return "Presets & Backup";
             case PAGE_UPDATES: return "App Updates";
             case PAGE_SETUP: return "Setup SuperKeyboard";
+            case PAGE_OFFLINE_LANGS: return "Offline Voice Languages";
             default: return "SuperKeyboard";
         }
     }
@@ -1064,9 +1083,59 @@ public class MainActivity extends Activity implements GboardKeyboardView.Listene
 
     private void renderVoicePage() {
         boolean micGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+
+        // Offline Voice (TinyASR) card
+        LinearLayout engCard = makeCard();
+        engCard.setPadding(px(14), px(10), px(14), px(14));
+        engCard.addView(sectionLabel("Offline Voice (TinyASR)"));
+
+        String tLang = prefs.getTinyAsrLang();
+        if (tLang == null || tLang.isEmpty()) tLang = "en";
+        TinyAsrCatalog.LangItem activeItem = TinyAsrCatalog.findByCode(this, tLang);
+        String activeLabel = activeItem != null ? activeItem.displayName : tLang;
+
+        engCard.addView(helperText(TinyAsrBridge.isNativeAvailable()
+                ? "Native TinyASR v" + TinyAsrBridge.nativeVersion() + " loaded ✓ · 100% offline on-device CPU\n"
+                    + "Silero VAD & English are bundled inside the app."
+                : "Native library error: " + TinyAsrBridge.getLoadError()));
+
+        boolean activeReady = TinyAsrEngine.isPackReadyForLang(this, tLang);
+        TextView activeTv = new TextView(this);
+        activeTv.setText("Active Voice Language: " + activeLabel + (activeReady ? "  ✓" : "  (Download needed)"));
+        activeTv.setTextSize(13f);
+        activeTv.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        activeTv.setTextColor(activeReady ? fgPrimary() : Color.parseColor("#EF4444"));
+        activeTv.setPadding(px(2), px(6), px(2), px(6));
+        engCard.addView(activeTv);
+
+        int totalLangs = TinyAsrCatalog.getLanguages(this).size();
+        String manageLabel = totalLangs > 0
+                ? "Manage Offline Languages (" + totalLangs + "+)"
+                : "Manage Offline Languages";
+        engCard.addView(fullWidthAction(manageLabel, () -> openPage(PAGE_OFFLINE_LANGS)));
+
+        engCard.addView(sectionLabel("Mic Button Mode"));
+        boolean holdMode = prefs.isMicHoldToSpeak();
+        LinearLayout modeRow = new LinearLayout(this);
+        modeRow.addView(toggleChip("Tap to Speak", !holdMode, () -> {
+            prefs.setMicHoldToSpeak(false);
+            openPage(PAGE_VOICE);
+        }));
+        modeRow.addView(toggleChip("Hold to Speak", holdMode, () -> {
+            prefs.setMicHoldToSpeak(true);
+            openPage(PAGE_VOICE);
+        }));
+        engCard.addView(modeRow);
+        engCard.addView(helperText(holdMode
+                ? "Hold the Mic button while speaking, then release to finish & transcribe."
+                : "Tap the Mic button once to start speaking, and tap again (or pause) to finish."));
+
+        contentContainer.addView(engCard);
+        contentContainer.addView(spacer(10));
+
         LinearLayout card = makeCard();
         card.setPadding(px(14), px(10), px(14), px(12));
-        card.addView(helperText("Uses Inline Toolbar voice typing with 5-candidate accuracy ranking and 4s silence timeout."));
+        card.addView(helperText("Inline Toolbar voice typing · Translation & optional AI API key work seamlessly with TinyASR."));
 
         card.addView(sectionLabel("Translate Voice Output"));
         Switch ovSwitch = new Switch(this);
@@ -1199,6 +1268,241 @@ public class MainActivity extends Activity implements GboardKeyboardView.Listene
         }));
         card.addView(helperText("Active keyboard language: " + LanguageCatalog.byId(prefs.getLanguageId()).name));
         contentContainer.addView(card);
+    }
+
+    private void renderOfflineLangsPage() {
+        // Top card: info + Refresh Catalog + Search bar
+        LinearLayout topCard = makeCard();
+        topCard.setPadding(px(14), px(10), px(14), px(12));
+        topCard.addView(helperText("Silero VAD and English are bundled in the app. Download any other language pack once to use it 100% offline. Languages in the same pack share a single download."));
+
+        TextView catalogStatus = new TextView(this);
+        catalogStatus.setTextSize(11.5f);
+        catalogStatus.setTextColor(fgAccent());
+        catalogStatus.setPadding(px(2), px(2), px(2), px(4));
+        catalogStatus.setVisibility(View.GONE);
+
+        topCard.addView(fullWidthAction("Refresh Catalog from GitHub", () -> {
+            catalogStatus.setTextColor(fgAccent());
+            catalogStatus.setText("Checking GitHub for TinyASR language catalog…");
+            catalogStatus.setVisibility(View.VISIBLE);
+            TinyAsrCatalog.refreshFromGitHubAsync(this, (updated, error) -> runOnUiThread(() -> {
+                if (updated) {
+                    catalogStatus.setTextColor(Color.parseColor("#10B981"));
+                    catalogStatus.setText("Catalog updated from GitHub ✓ (" + TinyAsrCatalog.getLanguages(this).size() + " languages)");
+                    if (refreshOfflineListCallback != null) refreshOfflineListCallback.run();
+                } else {
+                    catalogStatus.setTextColor(Color.parseColor("#EF4444"));
+                    catalogStatus.setText("Could not refresh: " + (error != null ? error : "offline"));
+                }
+            }));
+        }));
+        topCard.addView(catalogStatus);
+
+        EditText searchInput = new EditText(this);
+        searchInput.setHint("Search language or code (e.g. Hindi, hi, Tamil, Spanish)…");
+        searchInput.setText(offlineLangQuery);
+        searchInput.setSelection(offlineLangQuery.length());
+        searchInput.setSingleLine(true);
+        searchInput.setTextSize(13.5f);
+        searchInput.setTextColor(fgPrimary());
+        searchInput.setHintTextColor(fgMuted());
+        searchInput.setPadding(px(12), px(10), px(12), px(10));
+        GradientDrawable sBg = new GradientDrawable();
+        sBg.setColor(bgInput());
+        sBg.setCornerRadius(px(10));
+        sBg.setStroke(px(1), btnStrokeColor());
+        searchInput.setBackground(sBg);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = px(6);
+        searchInput.setLayoutParams(slp);
+        topCard.addView(searchInput);
+
+        contentContainer.addView(topCard);
+        contentContainer.addView(spacer(10));
+
+        final LinearLayout listContainer = new LinearLayout(this);
+        listContainer.setOrientation(LinearLayout.VERTICAL);
+        contentContainer.addView(listContainer);
+
+        final Runnable rebuildList = () -> populateOfflineLangList(listContainer);
+        refreshOfflineListCallback = rebuildList;
+        rebuildList.run();
+
+        searchInput.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                offlineLangQuery = s.toString().trim();
+                rebuildList.run();
+            }
+        });
+    }
+
+    private void populateOfflineLangList(LinearLayout listContainer) {
+        listContainer.removeAllViews();
+        String q = offlineLangQuery.toLowerCase(Locale.ROOT);
+        String activeCode = prefs.getTinyAsrLang();
+        if (activeCode == null || activeCode.isEmpty()) activeCode = "en";
+
+        List<TinyAsrCatalog.LangItem> all = TinyAsrCatalog.getLanguages(this);
+        List<TinyAsrCatalog.LangItem> installed = new ArrayList<>();
+        List<TinyAsrCatalog.LangItem> available = new ArrayList<>();
+
+        for (TinyAsrCatalog.LangItem item : all) {
+            if (!q.isEmpty()) {
+                boolean match = item.displayName.toLowerCase(Locale.ROOT).contains(q)
+                        || item.code.toLowerCase(Locale.ROOT).contains(q)
+                        || item.subtitle.toLowerCase(Locale.ROOT).contains(q)
+                        || item.pack.fileName.toLowerCase(Locale.ROOT).contains(q);
+                if (!match) continue;
+            }
+            boolean ready = item.pack.bundled || TinyAsrEngine.isFileReady(this, item.pack.fileName);
+            if (ready) installed.add(item);
+            else available.add(item);
+        }
+
+        if (!installed.isEmpty()) {
+            LinearLayout instCard = makeCard();
+            instCard.setPadding(px(14), px(10), px(14), px(10));
+            instCard.addView(sectionLabel("Installed / Ready (" + installed.size() + ")"));
+            for (int i = 0; i < installed.size(); i++) {
+                if (i > 0) instCard.addView(rowDivider());
+                instCard.addView(buildOfflineLangRow(installed.get(i), true, activeCode));
+            }
+            listContainer.addView(instCard);
+            listContainer.addView(spacer(10));
+        }
+
+        LinearLayout availCard = makeCard();
+        availCard.setPadding(px(14), px(10), px(14), px(10));
+        availCard.addView(sectionLabel("Available to Download (" + available.size() + ")"));
+        if (available.isEmpty()) {
+            availCard.addView(helperText(q.isEmpty()
+                    ? "All catalog languages are installed!"
+                    : "No languages match \"" + offlineLangQuery + "\"."));
+        } else {
+            for (int i = 0; i < available.size(); i++) {
+                if (i > 0) availCard.addView(rowDivider());
+                availCard.addView(buildOfflineLangRow(available.get(i), false, activeCode));
+            }
+        }
+        listContainer.addView(availCard);
+    }
+
+    private View buildOfflineLangRow(TinyAsrCatalog.LangItem item, boolean ready, String activeCode) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setPadding(px(2), px(10), px(2), px(10));
+
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout textCol = new LinearLayout(this);
+        textCol.setOrientation(LinearLayout.VERTICAL);
+        textCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView nameTv = new TextView(this);
+        nameTv.setText(item.displayName);
+        nameTv.setTextSize(14f);
+        nameTv.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        nameTv.setTextColor(fgPrimary());
+        textCol.addView(nameTv);
+
+        String subText = item.subtitle;
+        if (ready && !item.pack.bundled) {
+            String sz = TinyAsrEngine.sizeMb(this, item.pack.fileName);
+            if (!sz.isEmpty()) subText = "Downloaded (" + sz + ") · " + subText;
+        }
+        String err = tinyDownloadErrors.get(item.pack.fileName);
+        if (err != null && !ready) {
+            subText = "Download failed: " + err;
+        }
+        TextView subTv = new TextView(this);
+        subTv.setText(subText);
+        subTv.setTextSize(11.5f);
+        subTv.setTextColor(err != null && !ready ? Color.parseColor("#EF4444") : fgSecondary());
+        subTv.setPadding(0, px(2), px(8), 0);
+        textCol.addView(subTv);
+        top.addView(textCol);
+
+        boolean isActive = item.code.equalsIgnoreCase(activeCode);
+        if (ready) {
+            Button useBtn = pillBtn(
+                    isActive ? "Active ✓" : "Use",
+                    isActive ? (darkUi ? "#064E3B" : "#D1FAE5") : (darkUi ? "#283240" : "#EEF2F6"),
+                    isActive ? (darkUi ? "#6EE7B7" : "#065F46") : (darkUi ? "#E5E7EB" : "#1F2937"));
+            useBtn.setOnClickListener(v -> {
+                prefs.setTinyAsrLang(item.code);
+                Toast.makeText(this, "Voice language: " + item.displayName, Toast.LENGTH_SHORT).show();
+                if (refreshOfflineListCallback != null) refreshOfflineListCallback.run();
+            });
+            top.addView(useBtn);
+
+            if (!item.pack.bundled) {
+                Button delBtn = pillBtn("Delete", darkUi ? "#450A0A" : "#FEE2E2", darkUi ? "#FCA5A5" : "#991B1B");
+                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                dlp.leftMargin = px(6);
+                delBtn.setLayoutParams(dlp);
+                delBtn.setOnClickListener(v -> {
+                    if (voiceController != null) voiceController.destroy();
+                    TinyAsrEngine.deletePack(this, item.pack.fileName);
+                    if (!TinyAsrEngine.isPackReadyForLang(this, prefs.getTinyAsrLang())) {
+                        prefs.setTinyAsrLang("en");
+                    }
+                    Toast.makeText(this, "Deleted " + item.pack.fileName, Toast.LENGTH_SHORT).show();
+                    if (refreshOfflineListCallback != null) refreshOfflineListCallback.run();
+                });
+                top.addView(delBtn);
+            }
+        } else {
+            Integer pct = activeTinyDownloads.get(item.pack.fileName);
+            if (pct != null) {
+                Button progBtn = pillBtn(pct + "%", darkUi ? "#1E3A8A" : "#DBEAFE", darkUi ? "#93C5FD" : "#1D4ED8");
+                progBtn.setEnabled(false);
+                top.addView(progBtn);
+            } else {
+                Button dlBtn = pillBtn("Download", darkUi ? "#1D4ED8" : "#2563EB", "#FFFFFF");
+                dlBtn.setOnClickListener(v -> startCatalogPackDownload(item));
+                top.addView(dlBtn);
+            }
+        }
+
+        row.addView(top);
+        return row;
+    }
+
+    private void startCatalogPackDownload(TinyAsrCatalog.LangItem item) {
+        final String packFile = item.pack.fileName;
+        if (activeTinyDownloads.containsKey(packFile)) return;
+        tinyDownloadErrors.remove(packFile);
+        activeTinyDownloads.put(packFile, 0);
+        if (refreshOfflineListCallback != null) refreshOfflineListCallback.run();
+
+        TinyAsrEngine.downloadGzipAsync(this, item.pack.url, packFile, item.displayName, new TinyAsrEngine.DownloadCallback() {
+            @Override public void onProgress(int pct, String lbl) {
+                activeTinyDownloads.put(packFile, pct);
+                if (currentPage == PAGE_OFFLINE_LANGS && refreshOfflineListCallback != null) {
+                    refreshOfflineListCallback.run();
+                }
+            }
+            @Override public void onDone(boolean ok, String error) {
+                activeTinyDownloads.remove(packFile);
+                if (ok) {
+                    tinyDownloadErrors.remove(packFile);
+                    Toast.makeText(MainActivity.this, item.displayName + " pack ready ✓", Toast.LENGTH_SHORT).show();
+                } else {
+                    tinyDownloadErrors.put(packFile, error != null ? error : "Error");
+                    Toast.makeText(MainActivity.this, "Download failed: " + error, Toast.LENGTH_LONG).show();
+                }
+                if (currentPage == PAGE_OFFLINE_LANGS && refreshOfflineListCallback != null) {
+                    refreshOfflineListCallback.run();
+                }
+            }
+        });
     }
 
     private void renderPresetsPage() {
@@ -1483,6 +1787,12 @@ public class MainActivity extends Activity implements GboardKeyboardView.Listene
     }
     @Override public void onVoiceTyping() {
         if (voiceController != null) voiceController.toggle();
+    }
+    @Override public void onVoiceHoldStart() {
+        if (voiceController != null) voiceController.startIfNeeded();
+    }
+    @Override public void onVoiceHoldStop() {
+        if (voiceController != null && voiceController.isListening()) voiceController.stop(true);
     }
     @Override public void onCommitVoiceText(String text) {
         runOnUiThread(() -> {

@@ -169,6 +169,16 @@ public class GboardIME extends InputMethodService implements GboardKeyboardView.
     }
 
     @Override
+    public void onVoiceHoldStart() {
+        if (voiceController != null) voiceController.startIfNeeded();
+    }
+
+    @Override
+    public void onVoiceHoldStop() {
+        if (voiceController != null && voiceController.isListening()) voiceController.stop(true);
+    }
+
+    @Override
     public void onCommitVoiceText(String text) {
         onText(text);
         if (keyboardView != null) keyboardView.refreshSuggestions();

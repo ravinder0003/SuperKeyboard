@@ -67,7 +67,12 @@ jobs:
 
           cp "$OUT/unsigned.apk" "$OUT/withdex.apk"
           (cd "$OUT/dex" && zip -u "$OLDPWD/$OUT/withdex.apk" classes.dex)
-          "$BT/zipalign" -f 4 "$OUT/withdex.apk" "$OUT/aligned.apk"
+          if [ -d "jniLibs" ]; then
+            mkdir -p "$OUT/native/lib"
+            cp -r jniLibs/* "$OUT/native/lib/"
+            (cd "$OUT/native" && zip -0 -r -u "$OLDPWD/$OUT/withdex.apk" lib/)
+          fi
+          "$BT/zipalign" -p -f 4 "$OUT/withdex.apk" "$OUT/aligned.apk"
 
           APK_NAME="SuperKeyboard-v${VER}.apk"
           if [ "$USE_RELEASE" = "true" ]; then

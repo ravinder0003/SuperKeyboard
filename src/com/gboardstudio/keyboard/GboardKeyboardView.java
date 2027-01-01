@@ -43,6 +43,8 @@ public class GboardKeyboardView extends View {
         void onMoveCursor(int steps);
         void onOpenSettings();
         void onVoiceTyping();
+        default void onVoiceHoldStart() {}
+        default void onVoiceHoldStop() {}
         void onPrefsChanged();
         String getCurrentWord();
     }
@@ -757,7 +759,14 @@ public class GboardKeyboardView extends View {
         c.drawText(voiceStatus, boardLeft + boardWidth * 0.5f, ty, paintText);
     }
 
+    private int contrastColor(int preferredFg, int fallbackFg, int bg) {
+        int bgLum = (Color.red(bg) * 299 + Color.green(bg) * 587 + Color.blue(bg) * 114) / 1000;
+        int fgLum = (Color.red(preferredFg) * 299 + Color.green(preferredFg) * 587 + Color.blue(preferredFg) * 114) / 1000;
+        return Math.abs(bgLum - fgLum) >= 70 ? preferredFg : fallbackFg;
+    }
+
     private void drawToolbarIcons(Canvas c) {
+        int iconFg = contrastColor(theme.funcFg, theme.keyFg, theme.bg);
         for (KeyDef tb : toolbarBtns) {
             boolean active = (tb.target.equals("guides") && prefs.isGuides())
                     || (tb.target.equals("resize") && resizeMode)
@@ -770,12 +779,13 @@ public class GboardKeyboardView extends View {
                 paintFill.setColor(active ? theme.accentSoft : theme.keyPressed);
                 c.drawRoundRect(tb.rect, 999f, 999f, paintFill);
             }
-            int col = active ? theme.accent : theme.funcFg;
+            int col = active ? theme.accent : iconFg;
             drawVectorIcon(c, tb.target, tb.rect.centerX(), tb.rect.centerY(), 8.2f * density, col);
         }
     }
 
     private void drawSuggestionsStrip(Canvas c) {
+        int chevronFg = contrastColor(theme.funcFg, theme.keyFg, theme.bg);
         for (int i = 0; i < sugBtns.size(); i++) {
             KeyDef s = sugBtns.get(i);
             if (i == 0) {
@@ -783,7 +793,7 @@ public class GboardKeyboardView extends View {
                     paintFill.setColor(theme.keyPressed);
                     c.drawRoundRect(s.rect, 999f, 999f, paintFill);
                 }
-                drawVectorIcon(c, "chevron_right", s.rect.centerX(), s.rect.centerY(), 7f * density, theme.funcFg);
+                drawVectorIcon(c, "chevron_right", s.rect.centerX(), s.rect.centerY(), 7f * density, chevronFg);
             } else {
                 String txt = (i - 1) < suggestions.size() ? suggestions.get(i - 1) : "";
                 if (s == pressedKey && !txt.isEmpty()) {
@@ -1274,7 +1284,7 @@ public class GboardKeyboardView extends View {
         paintText.setTextSize(12.5f * spScale);
         paintText.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
         float ty = cy - (paintText.descent() + paintText.ascent()) * 0.5f;
-        paintText.setColor(theme.funcFg);
+        paintText.setColor(contrastColor(theme.funcFg, theme.keyFg, theme.popupBg));
         c.drawText("Reset", cx - 68 * density, ty, paintText);
         paintText.setColor(theme.keyFg);
         c.drawText(prefs.getWidthPct() + "% · " + prefs.getKeyHeightDp() + "dp", cx, ty, paintText);
@@ -1680,6 +1690,8 @@ public class GboardKeyboardView extends View {
                 } else if (pressedKey.type == TYPE_SPACE) {
                     spaceLastX = px;
                     handler.postDelayed(spaceLangRunnable, Math.max(450, prefs.getLongPressMs() + 180));
+                } else if (pressedKey.type == TYPE_TOOLBAR && "mic".equals(pressedKey.target) && prefs.isMicHoldToSpeak()) {
+                    if (listener != null) listener.onVoiceHoldStart();
                 }
                 invalidate();
             }
@@ -1751,7 +1763,9 @@ public class GboardKeyboardView extends View {
             glidePoints.clear();
             KeyDef released = pressedKey;
             pressedKey = null;
-            if (action == MotionEvent.ACTION_UP && released != null && !accentShown) {
+            if (released != null && released.type == TYPE_TOOLBAR && "mic".equals(released.target) && prefs.isMicHoldToSpeak()) {
+                if (listener != null) listener.onVoiceHoldStop();
+            } else if (action == MotionEvent.ACTION_UP && released != null && !accentShown) {
                 handleKeyUp(released);
             }
             invalidate();

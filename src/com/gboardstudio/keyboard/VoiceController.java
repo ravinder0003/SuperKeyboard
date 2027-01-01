@@ -2,19 +2,15 @@ package com.gboardstudio.keyboard;
 
 import android.Manifest;
 import android.content.Context;
-import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.speech.RecognitionListener;
-import android.speech.RecognizerIntent;
-import android.speech.SpeechRecognizer;
-import java.util.ArrayList;
 
 /**
  * Shared inline Voice Typing + Translation controller used identically by BOTH
  * GboardIME and MainActivity so Settings preview and the real keyboard are always 100% in sync.
+ * Uses TinyASR (100% offline on-device speech recognition) exclusively; translation & optional
+ * AI refinement pipeline remain unchanged.
  */
 public class VoiceController {
     public interface Host {
@@ -27,21 +23,28 @@ public class VoiceController {
     private final KeyboardPrefs prefs;
     private final Host host;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private SpeechRecognizer recognizer;
+    private TinyAsrEngine tinyAsr;
     private boolean listening = false;
 
     public VoiceController(Context ctx, KeyboardPrefs prefs, Host host) {
         this.ctx = ctx;
         this.prefs = prefs;
         this.host = host;
+        this.tinyAsr = new TinyAsrEngine(ctx);
     }
 
     public boolean isListening() {
-        return listening;
+        return listening || (tinyAsr != null && tinyAsr.isRecording());
+    }
+
+    public void startIfNeeded() {
+        if (!isListening()) {
+            toggle();
+        }
     }
 
     public void toggle() {
-        if (listening) {
+        if (isListening()) {
             stop(true);
             return;
         }
@@ -49,84 +52,24 @@ public class VoiceController {
             host.onNeedMicPermission();
             return;
         }
-        if (!SpeechRecognizer.isRecognitionAvailable(ctx)) {
-            host.onVoiceUiState(true, "Voice recognition unavailable");
-            mainHandler.postDelayed(() -> host.onVoiceUiState(false, null), 1800);
-            return;
-        }
-        mainHandler.post(this::startListeningInternal);
-    }
-
-    private void startListeningInternal() {
-        final String localeTag = LanguageCatalog.byId(prefs.getLanguageId()).localeTag;
-        try {
-            if (recognizer == null) {
-                recognizer = SpeechRecognizer.createSpeechRecognizer(ctx);
-                recognizer.setRecognitionListener(new RecognitionListener() {
-                    @Override public void onReadyForSpeech(Bundle params) {
-                        host.onVoiceUiState(true, "Listening (" + localeTag + ")… speak now");
-                    }
-                    @Override public void onBeginningOfSpeech() {}
-                    @Override public void onRmsChanged(float rmsdB) {}
-                    @Override public void onBufferReceived(byte[] buffer) {}
-                    @Override public void onEndOfSpeech() {
-                        host.onVoiceUiState(true, "Processing…");
-                    }
-                    @Override public void onError(int error) {
-                        listening = false;
-                        String msg;
-                        if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
-                            msg = "No speech heard — tap mic again";
-                        } else if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
-                            msg = "Mic busy — tap again";
-                        } else if (error == SpeechRecognizer.ERROR_NETWORK || error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT) {
-                            msg = "Network error — check connection";
-                        } else {
-                            msg = "Voice error (" + error + ") — tap again";
-                        }
-                        host.onVoiceUiState(true, msg);
-                        mainHandler.postDelayed(() -> {
-                            if (!listening) host.onVoiceUiState(false, null);
-                        }, 2000);
-                    }
-                    @Override public void onResults(Bundle results) {
-                        ArrayList<String> list = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                        if (list != null && !list.isEmpty()) {
-                            String best = DevanagariTransliterator.pickBestCandidate(list);
-                            processAndCommit(best);
-                        } else {
-                            stop(false);
-                        }
-                    }
-                    @Override public void onPartialResults(Bundle partialResults) {
-                        ArrayList<String> list = partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                        if (list != null && !list.isEmpty()) {
-                            String s = list.get(0);
-                            if (s.length() > 28) s = "…" + s.substring(s.length() - 28);
-                            host.onVoiceUiState(true, s);
-                        }
-                    }
-                    @Override public void onEvent(int eventType, Bundle params) {}
-                });
+        listening = true;
+        String lang = prefs.getTinyAsrLang();
+        if (lang == null || lang.isEmpty()) lang = "en";
+        tinyAsr.start(lang, new TinyAsrEngine.ListenCallback() {
+            @Override public void onStatus(boolean active, String text) {
+                listening = active;
+                host.onVoiceUiState(active, text);
             }
-            recognizer.cancel();
-            Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, localeTag);
-            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, localeTag);
-            intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false);
-            intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5);
-            intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
-            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 4000L);
-            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 4000L);
-            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L);
-            listening = true;
-            host.onVoiceUiState(true, "Listening (" + localeTag + ")…");
-            recognizer.startListening(intent);
-        } catch (Exception e) {
-            listening = false;
-            host.onVoiceUiState(false, null);
-        }
+            @Override public void onFinalResult(String text) {
+                listening = false;
+                processAndCommit(text);
+            }
+            @Override public void onError(String error) {
+                listening = false;
+                host.onVoiceUiState(true, error);
+                mainHandler.postDelayed(() -> host.onVoiceUiState(false, null), 2600);
+            }
+        });
     }
 
     public void processAndCommit(String rawText) {
@@ -198,20 +141,15 @@ public class VoiceController {
 
     public void stop(boolean callStop) {
         listening = false;
-        if (recognizer != null) {
-            try {
-                if (callStop) recognizer.stopListening();
-                else recognizer.cancel();
-            } catch (Exception ignored) {}
-        }
+        if (tinyAsr != null) tinyAsr.stop();
         host.onVoiceUiState(false, null);
     }
 
     public void destroy() {
         stop(false);
-        if (recognizer != null) {
-            try { recognizer.destroy(); } catch (Exception ignored) {}
-            recognizer = null;
+        if (tinyAsr != null) {
+            tinyAsr.destroy();
+            tinyAsr = null;
         }
     }
 }

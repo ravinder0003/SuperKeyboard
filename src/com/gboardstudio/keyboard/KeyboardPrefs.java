@@ -231,6 +231,15 @@ public class KeyboardPrefs {
     public boolean isAutoCorrect() { return sp.getBoolean("autoCorrect", true); }
     public void setAutoCorrect(boolean v) { sp.edit().putBoolean("autoCorrect", v).apply(); }
 
+    public String getVoiceEngine() { return sp.getString("voiceEngine", "google"); }
+    public void setVoiceEngine(String v) { sp.edit().putString("voiceEngine", v == null ? "google" : v).apply(); }
+
+    public String getTinyAsrLang() { return sp.getString("tinyAsrLang", "en"); }
+    public void setTinyAsrLang(String v) { sp.edit().putString("tinyAsrLang", v == null ? "en" : v).apply(); }
+
+    public boolean isMicHoldToSpeak() { return sp.getBoolean("micHoldToSpeak", false); }
+    public void setMicHoldToSpeak(boolean v) { sp.edit().putBoolean("micHoldToSpeak", v).apply(); }
+
     public String exportJson() {
         try {
             org.json.JSONObject o = new org.json.JSONObject();
