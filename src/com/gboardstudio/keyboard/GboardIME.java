@@ -198,6 +198,46 @@ public class GboardIME extends InputMethodService implements GboardKeyboardView.
     }
 
     @Override
+    public void onSendAnimatedEmoji(String codepoint, String fallbackEmoji) {
+        android.view.inputmethod.EditorInfo ei = getCurrentInputEditorInfo();
+        boolean acceptsGif = false;
+        if (ei != null && ei.contentMimeTypes != null) {
+            for (String m : ei.contentMimeTypes) {
+                if ("image/gif".equalsIgnoreCase(m) || "image/*".equalsIgnoreCase(m) || "*/*".equals(m)) {
+                    acceptsGif = true;
+                    break;
+                }
+            }
+        }
+        if (!acceptsGif) {
+            onText(fallbackEmoji);
+            return;
+        }
+        NotoEmojiStore.ensureGifAsync(this, codepoint, file -> {
+            InputConnection ic = getCurrentInputConnection();
+            if (ic == null) return;
+            if (file == null || !file.exists()) {
+                ic.commitText(fallbackEmoji, 1);
+                return;
+            }
+            try {
+                android.net.Uri uri = UpdateFileProvider.getEmojiUri(file.getName());
+                android.content.ClipDescription desc = new android.content.ClipDescription(
+                        "Animated Emoji", new String[]{"image/gif"});
+                android.view.inputmethod.InputContentInfo info =
+                        new android.view.inputmethod.InputContentInfo(uri, desc, null);
+                boolean ok = ic.commitContent(info,
+                        InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION, null);
+                if (!ok) {
+                    ic.commitText(fallbackEmoji, 1);
+                }
+            } catch (Exception e) {
+                ic.commitText(fallbackEmoji, 1);
+            }
+        });
+    }
+
+    @Override
     public String getCurrentWord() {
         InputConnection ic = getCurrentInputConnection();
         if (ic == null) return "";

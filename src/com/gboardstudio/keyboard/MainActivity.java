@@ -1795,6 +1795,9 @@ public class MainActivity extends Activity implements GboardKeyboardView.Listene
     @Override public void onVoiceHoldStop() {
         if (voiceController != null && voiceController.isListening()) voiceController.stop(true);
     }
+    @Override public void onSendAnimatedEmoji(String codepoint, String fallbackEmoji) {
+        onText(fallbackEmoji);
+    }
     @Override public void onCommitVoiceText(String text) {
         runOnUiThread(() -> {
             onText(text);

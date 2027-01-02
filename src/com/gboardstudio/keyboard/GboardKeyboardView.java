@@ -45,6 +45,7 @@ public class GboardKeyboardView extends View {
         void onVoiceTyping();
         default void onVoiceHoldStart() {}
         default void onVoiceHoldStop() {}
+        default void onSendAnimatedEmoji(String codepoint, String fallbackEmoji) {}
         void onPrefsChanged();
         String getCurrentWord();
     }
@@ -520,6 +521,9 @@ public class GboardKeyboardView extends View {
             row4.add(new KeyDef(TYPE_ENTER, "", null, null, 1.55f, true));
             rows.add(row4);
         }
+        if (getWidth() > 0 && getHeight() > 0) {
+            layoutKeys();
+        }
     }
 
     private List<KeyDef> charRow(String[] items) {
@@ -653,19 +657,26 @@ public class GboardKeyboardView extends View {
             close.slot.set(close.rect);
             panelHeaderBtns.add(close);
 
-            String[] list = WordEngine.EMOJI_GROUPS[emojiCat];
             boolean isBig = (emojiCat == WordEngine.BIG_EMOJI_CAT);
             int cols = isBig ? 4 : 8;
             float cw = width / cols;
-            float ch = (isBig ? 58f : 36f) * density;
-            int totalRows = (list.length + cols - 1) / cols;
+            float ch = (isBig ? 62f : 36f) * density;
+            int totalItems = isBig ? NotoEmojiStore.ITEMS.length : WordEngine.EMOJI_GROUPS[emojiCat].length;
+            int totalRows = (totalItems + cols - 1) / cols;
             float contentH = totalRows * ch;
             emojiMaxScrollY = Math.max(0f, contentH - bodyH);
             emojiScrollY = Math.max(0f, Math.min(emojiMaxScrollY, emojiScrollY));
-            for (int i = 0; i < list.length; i++) {
+            for (int i = 0; i < totalItems; i++) {
                 int r = i / cols, col = i % cols;
                 float cyTop = bodyTop + r * ch - emojiScrollY;
-                KeyDef kd = new KeyDef(TYPE_CHAR, list[i], null, "emoji:" + list[i], 1f, false);
+                KeyDef kd;
+                if (isBig) {
+                    NotoEmojiStore.Item ni = NotoEmojiStore.ITEMS[i];
+                    kd = new KeyDef(TYPE_CHAR, ni.emoji, null, "noto:" + ni.codepoint + "|" + ni.emoji, 1f, false);
+                } else {
+                    String em = WordEngine.EMOJI_GROUPS[emojiCat][i];
+                    kd = new KeyDef(TYPE_CHAR, em, null, "emoji:" + em, 1f, false);
+                }
                 kd.rect.set(left + col * cw + 1.5f, cyTop + 1.5f, left + (col + 1) * cw - 1.5f, cyTop + ch - 1.5f);
                 kd.slot.set(kd.rect);
                 panelCells.add(kd);
@@ -764,9 +775,10 @@ public class GboardKeyboardView extends View {
             drawResizeOverlay(c);
         }
 
-        // Schedule next frame if animations, emoji panel, or popup fade-out are active
+        // Schedule next frame if animations, real Noto animated emoji tab, or popup fade-out are active
         if (!ripples.isEmpty() || !particles.isEmpty() || !keyAnims.isEmpty()
-                || voiceListening || activePanel == PANEL_EMOJI
+                || voiceListening
+                || (activePanel == PANEL_EMOJI && emojiCat == WordEngine.BIG_EMOJI_CAT)
                 || (popupKey != null && popupReleaseAt > 0)) {
             postInvalidateOnAnimation();
         }
@@ -1233,10 +1245,9 @@ public class GboardKeyboardView extends View {
             boolean isBig = (emojiCat == WordEngine.BIG_EMOJI_CAT);
             float clipTop = toolbarH + 42 * density;
             float clipBottom = getHeight() - getEffectiveBottomPadPx() - 2 * density;
-            float tSec = (System.currentTimeMillis() % 60000L) / 1000f;
             c.save();
             c.clipRect(boardLeft + 6 * density, clipTop, boardLeft + boardWidth - 6 * density, clipBottom);
-            paintText.setTextSize((isBig ? 36f : 21f) * spScale);
+            paintText.setTextSize((isBig ? 34f : 21f) * spScale);
             paintText.setTypeface(Typeface.DEFAULT);
             for (int idx = 0; idx < panelCells.size(); idx++) {
                 KeyDef k = panelCells.get(idx);
@@ -1246,22 +1257,23 @@ public class GboardKeyboardView extends View {
                     paintFill.setColor(theme.keyPressed);
                     c.drawRoundRect(k.rect, (isBig ? 14 : 8) * density, (isBig ? 14 : 8) * density, paintFill);
                 }
-                float phase = tSec * (isBig ? 3.2f : 2.2f) + idx * 0.55f;
-                float scale = isPressed ? 1.24f
-                        : (isBig ? (1.0f + 0.08f * (float) Math.sin(phase))
-                                 : (1.0f + 0.035f * (float) Math.sin(phase)));
-                float rotDeg = isBig ? (6.5f * (float) Math.sin(phase * 0.8f))
-                                     : (2.2f * (float) Math.sin(phase * 0.7f));
-                float dy = isBig ? (2.8f * density * (float) Math.sin(phase + 0.9f)) : 0f;
-                float cx = k.rect.centerX();
-                float cy = k.rect.centerY() + dy;
-                c.save();
-                c.translate(cx, cy);
-                c.rotate(rotDeg);
-                c.scale(scale, scale);
-                float ty = -(paintText.descent() + paintText.ascent()) * 0.5f;
-                c.drawText(k.label, 0f, ty, paintText);
-                c.restore();
+                if (isBig && k.target != null && k.target.startsWith("noto:")) {
+                    int sep = k.target.indexOf('|');
+                    String cp = sep > 5 ? k.target.substring(5, sep) : k.target.substring(5);
+                    android.graphics.drawable.Drawable d = NotoEmojiStore.getOrLoadPreview(
+                            getContext(), cp, () -> postInvalidateOnAnimation());
+                    if (d != null) {
+                        int sz = (int) Math.min(k.rect.width() - 8 * density, k.rect.height() - 6 * density);
+                        if (isPressed) sz = (int) (sz * 1.1f);
+                        int l = (int) (k.rect.centerX() - sz * 0.5f);
+                        int t = (int) (k.rect.centerY() - sz * 0.5f);
+                        d.setBounds(l, t, l + sz, t + sz);
+                        d.draw(c);
+                        continue;
+                    }
+                }
+                float ty = k.rect.centerY() - (paintText.descent() + paintText.ascent()) * 0.5f;
+                c.drawText(k.label, k.rect.centerX(), ty, paintText);
             }
             c.restore();
         } else if (activePanel == PANEL_CLIPBOARD) {
@@ -2003,6 +2015,13 @@ public class GboardKeyboardView extends View {
             }
             boolean isPunctCommit = activePanel == PANEL_NONE && mode.equals("abc")
                     && (".".equals(out) || ",".equals(out) || "!".equals(out) || "?".equals(out) || ";".equals(out) || ":".equals(out));
+            if (k.target != null && k.target.startsWith("noto:")) {
+                int sep = k.target.indexOf('|');
+                String cp = sep > 5 ? k.target.substring(5, sep) : k.target.substring(5);
+                String fallback = sep > 5 ? k.target.substring(sep + 1) : out;
+                if (listener != null) listener.onSendAnimatedEmoji(cp, fallback);
+                return;
+            }
             if (k.target != null && k.target.startsWith("emoji:")) out = k.target.substring(6);
             else if (k.target != null && k.target.startsWith("clip:")) { out = k.target.substring(5); activePanel = PANEL_NONE; }
             else if (prefs.isAutoSpace() && activePanel == PANEL_NONE && !mode.equals("numpad")
