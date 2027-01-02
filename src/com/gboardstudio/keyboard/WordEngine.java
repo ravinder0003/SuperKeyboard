@@ -29,6 +29,8 @@ public class WordEngine {
 
     private static final List<String> ALL_WORDS = new ArrayList<>();
     private static final Set<String> WORD_SET = new HashSet<>(12000);
+    private static final Map<String, Integer> WORD_RANK = new HashMap<>(12000);
+    private static final Set<String> HINGLISH_KEEP = new HashSet<>();
     @SuppressWarnings("unchecked")
     private static final List<String>[] BUCKETS = new ArrayList[26];
     private static final List<String> LEARNED = new ArrayList<>();
@@ -40,6 +42,26 @@ public class WordEngine {
     static {
         for (int i = 0; i < 26; i++) BUCKETS[i] = new ArrayList<>();
         for (String w : FALLBACK_WORDS) addToBuckets(w);
+
+        String[] hinglish = {
+            "raha","rahi","rahe","mera","meri","mere","tera","teri","tere","apna","apni","apne",
+            "hum","tum","aap","yeh","woh","bhi","aur","kar","karo","karna","karni","karne","kiya",
+            "kya","kyu","kyun","nahi","nhi","haan","accha","acha","theek","thik","bahut","badiya",
+            "badhiya","mast","yaar","bhai","dost","abhi","phir","tab","jab","sab","koi","kuch",
+            "wala","wali","wale","pehle","baad","samajh","bol","bola","boli","bole","dekh","dekho",
+            "suno","chalo","jao","aao","raat","subah","din","kal","aaj","parso","ghar","paas",
+            "saath","sirf","bas","matlab","lekin","magar","kyunki","isliye","agar","toh","hai",
+            "hain","hoon","hona","hua","hui","hue","tha","thi","the","kitna","kitni","kitne",
+            "kahan","kidhar","idhar","udhar","kaise","kaisa","kaisi","iska","uska","inka","unka",
+            "jabki","walon","waise","aajkal","thoda","thodi","thode","zyada","jyada","bohot",
+            "karenge","karunga","karungi","hoga","hogi","honge","milega","milta","milte","batana",
+            "batao","bata","sunao","lagta","lagti","lagte","rakh","rakho","dega","degi","denge",
+            "lena","dena","jana","aana","khana","peena","sona","uthna","baith","chahiye","padega",
+            "sakta","sakti","sakte","namaste","shukriya","dhanyawad","khabar","waqt","kaam","naam",
+            "paisa","paise","rupee","rupees","samay","baat","baatein","jagah","cheez","cheezein",
+            "zindagi","pyaar","dil","khush","khushi","dukhi","pareshan","madad","zaroor","bilkul"
+        };
+        for (String h : hinglish) HINGLISH_KEEP.add(h);
 
         String[][] typos = {
             {"teh","the"},{"hte","the"},{"adn","and"},{"taht","that"},{"waht","what"},
@@ -58,7 +80,7 @@ public class WordEngine {
             {"whats","what's"},{"lets","let's"},{"does","does"},{"yuo","you"},
             {"fomr","from"},{"abotu","about"},{"hwat","what"},{"wher","where"},
             {"gud","good"},{"bcz","because"},{"bcoz","because"},{"msg","message"},
-            {"nahii","nahi"},{"nhi","nahi"},{"kaese","kaise"},{"bahot","bahut"},
+            {"nahii","nahi"},{"kaese","kaise"},{"bahot","bahut"},
             {"accha","acha"},{"badiya","badhiya"}
         };
         for (String[] pair : typos) COMMON_TYPOS.put(pair[0], pair[1]);
@@ -119,6 +141,7 @@ public class WordEngine {
 
                 // Load 10,000-word frequency dictionary from assets
                 List<String> loadedAll = new ArrayList<>(10200);
+                Map<String, Integer> loadedRank = new HashMap<>(12000);
                 @SuppressWarnings("unchecked")
                 List<String>[] loadedBuckets = new ArrayList[26];
                 for (int i = 0; i < 26; i++) loadedBuckets[i] = new ArrayList<>(500);
@@ -130,6 +153,7 @@ public class WordEngine {
                 while ((line = br.readLine()) != null) {
                     String w = line.trim().toLowerCase();
                     if (w.isEmpty() || !seen.add(w)) continue;
+                    loadedRank.put(w, loadedAll.size());
                     loadedAll.add(w);
                     char c = w.charAt(0);
                     if (c >= 'a' && c <= 'z') loadedBuckets[c - 'a'].add(w);
@@ -143,6 +167,8 @@ public class WordEngine {
                     ALL_WORDS.addAll(loadedAll);
                     WORD_SET.clear();
                     WORD_SET.addAll(seen);
+                    WORD_RANK.clear();
+                    WORD_RANK.putAll(loadedRank);
                     for (int i = 0; i < 26; i++) {
                         BUCKETS[i].clear();
                         BUCKETS[i].addAll(loadedBuckets[i]);
@@ -210,9 +236,9 @@ public class WordEngine {
         boolean cap = Character.isUpperCase(word.charAt(0));
         boolean allCaps = word.length() > 1 && word.equals(word.toUpperCase());
 
-        // 1. Always respect user's learned/undone words first!
+        // 1. Always respect user's learned/undone words & common Hinglish words first!
         synchronized (WordEngine.class) {
-            if (LEARNED.contains(lw)) return null;
+            if (LEARNED.contains(lw) || HINGLISH_KEEP.contains(lw)) return null;
         }
 
         // 2. Apply exact common typo / contraction fixes (e.g. "dont" -> "don't", "teh" -> "the")
@@ -226,12 +252,8 @@ public class WordEngine {
             // 3. Skip if already a known dictionary word
             if (WORD_SET.contains(lw)) return null;
 
-            // 3. Only auto-correct unknown words with >= 3 letters
-            if (lw.length() < 3) return null;
-
-            // 4. Missing-space split (e.g. "howare" -> "how are")
-            String split = trySplitMissingSpace(lw);
-            if (split != null) return formatCase(split, cap, allCaps);
+            // 4. Only fuzzy auto-correct unknown words with >= 4 letters (avoids mangling short Hinglish/names)
+            if (lw.length() < 4) return null;
 
             // 5. Closest high-frequency 1-edit match in same first-letter bucket
             char first = lw.charAt(0);
@@ -286,7 +308,7 @@ public class WordEngine {
             }
 
             // 2. Exact dictionary match comes right before longer completions
-            if (matches.size() < 3 && WORD_SET.contains(lp)) {
+            if (matches.size() < 3 && (WORD_SET.contains(lp) || HINGLISH_KEEP.contains(lp))) {
                 matches.add(formatCase(lp, cap, allCaps));
             }
 
@@ -304,7 +326,7 @@ public class WordEngine {
                 }
             }
 
-            // 4. Fuzzy 1-edit typo correction (same first-letter bucket, deeper scan)
+            // 4. Fuzzy 1-edit typo correction (same first-letter bucket, faster cap)
             if (matches.size() < 3 && lp.length() >= 3 && lp.length() <= 16) {
                 char first = lp.charAt(0);
                 if (first >= 'a' && first <= 'z') {
@@ -316,14 +338,14 @@ public class WordEngine {
                             matches.add(formatCase(w, cap, allCaps));
                             if (matches.size() >= 3) break;
                         }
-                        if (++checked > 2000) break;
+                        if (++checked > 800) break;
                     }
                 }
             }
 
             // 5. Fallback cross-bucket 1-edit search for first-letter typos
             if (matches.isEmpty() && lp.length() >= 3 && lp.length() <= 12) {
-                int limit = Math.min(ALL_WORDS.size(), 1500);
+                int limit = Math.min(ALL_WORDS.size(), 900);
                 for (int i = 0; i < limit; i++) {
                     String w = ALL_WORDS.get(i);
                     if (Math.abs(w.length() - lp.length()) > 1) continue;
@@ -340,7 +362,9 @@ public class WordEngine {
         if (split != null) {
             String formattedSplit = formatCase(split, cap, allCaps);
             list.remove(formattedSplit);
-            list.add(0, formattedSplit);
+            // Put split suggestion as secondary (never hijack the user's exact word as primary)
+            if (list.isEmpty()) list.add(formattedSplit);
+            else list.add(1, formattedSplit);
         }
         String primary = list.size() > 0 ? list.get(0) : prefix;
         String left = list.size() > 1 ? list.get(1) : "";
@@ -354,28 +378,36 @@ public class WordEngine {
         return out;
     }
 
-    private static String trySplitMissingSpace(String lw) {
-        if (lw == null || lw.length() < 4 || lw.length() > 18) return null;
-        // Skip if already a known valid single word
-        char first = lw.charAt(0);
-        if (first >= 'a' && first <= 'z' && BUCKETS[first - 'a'].contains(lw)) return null;
+    private static boolean hasCommonEnglishSuffix(String lw) {
+        return lw.endsWith("ing") || lw.endsWith("ed") || lw.endsWith("ly")
+                || lw.endsWith("er") || lw.endsWith("est") || lw.endsWith("tion")
+                || lw.endsWith("sion") || lw.endsWith("ment") || lw.endsWith("ness")
+                || lw.endsWith("ful") || lw.endsWith("less") || lw.endsWith("able")
+                || lw.endsWith("ible");
+    }
 
-        // Try splitting into two known words, preferring balanced/common pairs
-        String best = null;
-        for (int i = 1; i <= lw.length() - 2; i++) {
+    private static String trySplitMissingSpace(String lw) {
+        if (lw == null || lw.length() < 5 || lw.length() > 18) return null;
+        if (WORD_SET.contains(lw) || LEARNED.contains(lw) || HINGLISH_KEEP.contains(lw)) return null;
+        if (hasCommonEnglishSuffix(lw)) return null;
+
+        // O(1) rank lookup so suggestions never stall fast typing.
+        // Only suggest very obvious missing-space pairs of high-frequency standalone words.
+        for (int i = 2; i <= lw.length() - 3; i++) {
             String a = lw.substring(0, i);
             String b = lw.substring(i);
-            char ca = a.charAt(0), cb = b.charAt(0);
-            if (ca < 'a' || ca > 'z' || cb < 'a' || cb > 'z') continue;
-            if (a.length() == 1 && !a.equals("i") && !a.equals("a")) continue;
-            int idxA = BUCKETS[ca - 'a'].indexOf(a);
-            int idxB = BUCKETS[cb - 'a'].indexOf(b);
-            if (idxA >= 0 && idxA < 2500 && idxB >= 0 && idxB < 2500) {
-                best = a + " " + b;
-                break;
+            if (b.equals("ing") || b.equals("ion") || b.equals("ment") || b.equals("ness") || b.equals("able")) continue;
+            Integer rankA = WORD_RANK.get(a);
+            Integer rankB = WORD_RANK.get(b);
+            if (rankA != null && rankB != null && rankA < 600 && rankB < 600) {
+                if (a.length() >= 3 || a.equals("to") || a.equals("in") || a.equals("on") || a.equals("of")
+                        || a.equals("is") || a.equals("my") || a.equals("we") || a.equals("go") || a.equals("do")
+                        || a.equals("no") || a.equals("so") || a.equals("at")) {
+                    return a + " " + b;
+                }
             }
         }
-        return best;
+        return null;
     }
 
     private static boolean editDistanceAtMost1(String a, String b) {
@@ -460,9 +492,22 @@ public class WordEngine {
     }
 
     public static final String[][] EMOJI_GROUPS = new String[][] {
-        {"😀","😃","😄","😁","😆","😅","🤣","😂","🙂","🙃","😉","😊","😇","🥰","😍","🤩","😘","😗","😋","😛","😜","🤪","😝","🤗","🤭","🤫","🤔","😐","😑","😏","😒","🙄","😬","😌","😔","😪","😴","😎","🤓","🧐","😕","🙁","😮","😯","😲","😳","🥺","😢","😭","😱","😤","😡","😠","🤬","😈","💀","🤡","👻"},
-        {"👍","👎","👌","🤌","✌","🤞","🤟","🤘","🤙","👈","👉","👆","👇","☝","👋","🤚","✋","👏","🙌","👐","🤲","🤝","🙏","💪","🫶","❤","🧡","💛","💚","💙","💜","🖤","🤍","🤎","💔","❣","💕","💞","💓","💗","💖","💘","💝"},
-        {"🔥","✨","⭐","🌟","💫","💥","🎉","🎊","🎈","🎁","🏆","🥇","🎯","🎨","🎮","🎧","🎵","📱","💻","⌨","💡","🔍","🔒","🔑","✅","❌","⚡","🌈","☀","🌙","☁","❄","🌸","🌹","🍀","☕","🍕","🍔","🍟","🍩","🍪","₹","$"}
+        // 0: Smileys & Emotions
+        {"😀","😃","😄","😁","😆","😅","🤣","😂","🙂","🙃","🫠","😉","😊","😇","🥰","😍","🤩","😘","😗","☺","😚","😙","🥲","😋","😛","😜","🤪","😝","🤑","🤗","🤭","🫢","🫣","🤫","🤔","🫡","🤐","🤨","😐","😑","😶","🫥","😏","😒","🙄","😬","😮‍💨","🤥","😌","😔","😪","🤤","😴","😷","🤒","🤕","🤢","🤮","🤧","🥵","🥶","🥴","😵","🤯","🤠","🥳","🥸","😎","🤓","🧐","😕","🫤","😟","🙁","☹","😮","😯","😲","😳","🥺","🥹","😦","😧","😨","😰","😥","😢","😭","😱","😖","😣","😞","😓","😩","😫","🥱","😤","😡","😠","🤬","😈","👿","💀","☠","💩","🤡","👹","👺","👻","👽","👾","🤖","😺","😸","😹","😻","😼","😽","🙀","😿","😾"},
+        // 1: Gestures, Hands & People
+        {"👋","🤚","🖐","✋","🖖","🫱","🫲","🫳","🫴","👌","🤌","🤏","✌","🤞","🫰","🤟","🤘","🤙","👈","👉","👆","🖕","👇","☝","🫵","👍","👎","✊","👊","🤛","🤜","👏","🙌","🫶","👐","🤲","🤝","🙏","✍","💅","🤳","💪","🦾","🦵","🦶","👂","🦻","👃","🧠","🫀","🫁","🦷","🦴","👀","👁","👅","👄","🫦","👶","🧒","👦","👧","🧑","👨","👩","🧓","👴","👵","🙋","🙆","🙅","🤦","🤷","🙇","💁","💃","🕺","🏃","🚶","🧘","🫂","👥","👤"},
+        // 2: Hearts, Kisses & Love
+        {"❤","🧡","💛","💚","💙","🩵","💜","🤎","🖤","🩶","🤍","💔","❤‍🔥","❤‍🩹","❣","💕","💞","💓","💗","💖","💘","💝","💟","☮","✝","☪","🕉","☸","✡","🔯","💋","💌","💐","🌹","🥀","🌺","🌷","🌸","💮","💍","💎","💒","🫶","😍","🥰","😘"},
+        // 3: Animals & Nature
+        {"🐶","🐱","🐭","🐹","🐰","🦊","🐻","🐼","🐻‍❄","🐨","🐯","🦁","🐮","🐷","🐸","🐵","🙈","🙉","🙊","🐒","🐔","🐧","🐦","🐤","🐣","🐥","🦆","🦅","🦉","🦇","🐺","🐗","🐴","🦄","🐝","🪱","🐛","🦋","🐌","🐞","🐜","🪰","🪲","🪳","🦟","🦗","🕷","🕸","🦂","🐢","🐍","🦎","🦖","🦕","🐙","🦑","🦐","🦞","🦀","🐡","🐠","🐟","🐬","🐳","🐋","🦈","🐊","🐅","🐆","🦓","🦍","🦧","🐘","🦛","🦏","🐪","🐫","🦒","🦘","🦬","🐃","🐂","🐄","🐎","🦌","🐕","🐩","🐈","🐓","🦃","🦚","🦜","🦢","🦩","🕊","🐇","🦝","🦨","🦡","🦫","🦦","🦥","🐁","🐀","🐿","🦔","🌵","🎄","🌲","🌳","🌴","🌱","🌿","☘","🍀","🍁","🍂","🍃","🌻","🌼","🌷","🌾"},
+        // 4: Food & Drink
+        {"🍏","🍎","🍐","🍊","🍋","🍌","🍉","🍇","🍓","🫐","🍈","🍒","🍑","🥭","🍍","🥥","🥝","🍅","🍆","🥑","🥦","🥬","🥒","🌶","🫑","🌽","🥕","🫒","🧄","🧅","🥔","🍠","🥐","🥯","🍞","🥖","🥨","🧀","🥚","🍳","🧈","🥞","🧇","🥓","🥩","🍗","🍖","🌭","🍔","🍟","🍕","🫓","🥪","🥙","🧆","🌮","🌯","🥗","🥘","🍝","🍜","🍲","🍛","🍣","🍱","🥟","🍤","🍙","🍚","🍘","🍥","🥠","🍢","🍡","🍧","🍨","🍦","🥧","🧁","🍰","🎂","🍮","🍭","🍬","🍫","🍿","🍩","🍪","🌰","🥜","🍯","🥛","☕","🫖","🍵","🧃","🥤","🧋","🍺","🍻","🥂","🍷","🥃","🍸","🍹","🧉","🧊"},
+        // 5: Activities, Sports & Travel
+        {"⚽","🏀","🏈","⚾","🥎","🎾","🏐","🏉","🥏","🎱","🪀","🏓","🏸","🏒","🏑","🏏","🥅","⛳","🪁","🏹","🎣","🤿","🥊","🥋","🛹","🛼","🛷","⛸","🎿","🏆","🥇","🥈","🥉","🏅","🎖","🎗","🎫","🎟","🎪","🎭","🎨","🎬","🎤","🎧","🎼","🎹","🥁","🎷","🎺","🎸","🪕","🎻","🎲","♟","🎯","🎳","🎮","🕹","🧩","🚗","🚕","🚙","🚌","🚎","🏎","🚓","🚑","🚒","🚐","🚚","🚜","🛵","🏍","🚲","🛴","✈","🚀","🛸","🚁","⛵","🚢","🚆","🚇","🏠","🏡","🏢","🏫","🏥","🏦","🏨","🏪","🏰","🗽","🗼","⛰","🌋","🏖","🏝","🏕"},
+        // 6: Objects, Tech, Weather & Energy
+        {"🔥","✨","⭐","🌟","💫","💥","💢","💦","💨","⚡","☀","🌤","⛅","🌥","☁","🌦","🌧","⛈","🌩","🌨","❄","☃","⛄","🌬","🌈","☂","☔","💧","🌊","🎉","🎊","🎈","🎁","🎀","📱","📲","💻","⌨","🖥","🖨","🖱","💾","💿","📀","📷","📸","📹","🎥","📞","☎","📺","📻","⏱","⏲","⏰","⌛","⏳","🔋","🔌","💡","🔦","🕯","💸","💵","💴","💶","💷","💰","💳","💎","⚖","🔧","🔨","⚙","🔒","🔓","🔑","🗝","🔗","📎","✂","📌","📍","📝","✏","📖","📚","🔍","🔎","📢","📣","🔔","🔕"},
+        // 7: Flags, Currency & Symbols
+        {"🇮🇳","🇺🇸","🇬🇧","🇨🇦","🇦🇺","🇩🇪","🇫🇷","🇯🇵","🇰🇷","🇨🇳","🇷🇺","🇧🇷","🇮🇹","🇪🇸","🇲🇽","🇸🇬","🇦🇪","🇸🇦","🇳🇵","🇱🇰","🇧🇩","🇵🇰","🇿🇦","🇳🇿","✅","☑","✔","❌","❎","➕","➖","✖","➗","💯","‼","⁉","❓","❔","❕","❗","⚠","🚫","⭕","🔴","🟠","🟡","🟢","🔵","🟣","⚫","⚪","🟤","₹","$","€","£","¥","¢"}
     };
-    public static final String[] EMOJI_CAT_LABELS = {"😀", "👍", "🔥"};
+    public static final String[] EMOJI_CAT_LABELS = {"😀", "👍", "❤", "🐶", "🍕", "⚽", "🔥", "🇮🇳"};
 }

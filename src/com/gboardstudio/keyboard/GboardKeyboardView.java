@@ -173,6 +173,20 @@ public class GboardKeyboardView extends View {
     private float themeStartScrollX = 0f;
     private boolean themeDragging = false;
 
+    // Vertical scroll offset for Emoji grid
+    private float emojiScrollY = 0f;
+    private float emojiMaxScrollY = 0f;
+    private float emojiDownY = 0f;
+    private float emojiStartScrollY = 0f;
+    private boolean emojiDragging = false;
+
+    // Transient toolbar banner (shown briefly when switching translate voice language)
+    private String transientBanner = null;
+    private final Runnable clearBannerRunnable = () -> {
+        transientBanner = null;
+        invalidate();
+    };
+
     private long lastShiftTap = 0;
     private long lastSpaceTap = 0;
 
@@ -182,6 +196,7 @@ public class GboardKeyboardView extends View {
     private final List<KeyDef> panelCells = new ArrayList<>();
     private final List<KeyDef> panelHeaderBtns = new ArrayList<>();
     private KeyDef pressedKey = null;
+    private final android.util.SparseArray<KeyDef> pointerKeys = new android.util.SparseArray<>();
 
     // Animations
     private final List<RippleAnim> ripples = new ArrayList<>();
@@ -376,8 +391,8 @@ public class GboardKeyboardView extends View {
         toolbarBtns.add(new KeyDef(TYPE_TOOLBAR, "clip", null, "clip", 1f, true));
         toolbarBtns.add(new KeyDef(TYPE_TOOLBAR, "dock", null, "dock", 1f, true));
         toolbarBtns.add(new KeyDef(TYPE_TOOLBAR, "resize", null, "resize", 1f, true));
-        toolbarBtns.add(new KeyDef(TYPE_TOOLBAR, "guides", null, "guides", 1f, true));
         toolbarBtns.add(new KeyDef(TYPE_TOOLBAR, "settings", null, "settings", 1f, true));
+        toolbarBtns.add(new KeyDef(TYPE_TOOLBAR, "vlang", null, "vlang", 1f, true));
         toolbarBtns.add(new KeyDef(TYPE_TOOLBAR, "mic", null, "mic", 1f, true));
 
         sugBtns.clear();
@@ -621,27 +636,36 @@ public class GboardKeyboardView extends View {
         float bodyH = Math.max(40f * density, getHeight() - bodyTop - safeBottom);
 
         if (activePanel == PANEL_EMOJI) {
-            float tabW = 46 * density;
-            for (int i = 0; i < WordEngine.EMOJI_CAT_LABELS.length; i++) {
+            int nCats = WordEngine.EMOJI_CAT_LABELS.length;
+            float closeW = 48 * density;
+            float gap = 3 * density;
+            float availTabsW = width - closeW - 6 * density;
+            float tabW = Math.min(36 * density, (availTabsW - gap * (nCats - 1)) / nCats);
+            for (int i = 0; i < nCats; i++) {
                 KeyDef kd = new KeyDef(TYPE_TOOLBAR, WordEngine.EMOJI_CAT_LABELS[i], null, "ecat:" + i, 1f, i == emojiCat);
-                kd.rect.set(left + i * (tabW + 4 * density), top, left + i * (tabW + 4 * density) + tabW, top + headerH);
+                float tx = left + i * (tabW + gap);
+                kd.rect.set(tx, top, tx + tabW, top + headerH);
                 kd.slot.set(kd.rect);
                 panelHeaderBtns.add(kd);
             }
             KeyDef close = new KeyDef(TYPE_TOOLBAR, "ABC", null, "pclose", 1f, true);
-            close.rect.set(left + width - 56 * density, top, left + width, top + headerH);
+            close.rect.set(left + width - closeW, top, left + width, top + headerH);
             close.slot.set(close.rect);
             panelHeaderBtns.add(close);
 
             String[] list = WordEngine.EMOJI_GROUPS[emojiCat];
             int cols = 8;
             float cw = width / cols;
-            float ch = Math.min(38 * density, bodyH / 4f);
-            int maxShow = Math.min(list.length, cols * Math.max(1, (int) (bodyH / ch)));
-            for (int i = 0; i < maxShow; i++) {
+            float ch = 36 * density;
+            int totalRows = (list.length + cols - 1) / cols;
+            float contentH = totalRows * ch;
+            emojiMaxScrollY = Math.max(0f, contentH - bodyH);
+            emojiScrollY = Math.max(0f, Math.min(emojiMaxScrollY, emojiScrollY));
+            for (int i = 0; i < list.length; i++) {
                 int r = i / cols, col = i % cols;
+                float cyTop = bodyTop + r * ch - emojiScrollY;
                 KeyDef kd = new KeyDef(TYPE_CHAR, list[i], null, "emoji:" + list[i], 1f, false);
-                kd.rect.set(left + col * cw + 2, bodyTop + r * ch + 2, left + (col + 1) * cw - 2, bodyTop + (r + 1) * ch - 2);
+                kd.rect.set(left + col * cw + 1.5f, cyTop + 1.5f, left + (col + 1) * cw - 1.5f, cyTop + ch - 1.5f);
                 kd.slot.set(kd.rect);
                 panelCells.add(kd);
             }
@@ -718,6 +742,8 @@ public class GboardKeyboardView extends View {
 
         if (voiceListening) {
             drawVoiceBanner(c);
+        } else if (transientBanner != null) {
+            drawTransientBanner(c, transientBanner);
         } else if (showSuggestions && activePanel == PANEL_NONE && !suggestions.isEmpty()) {
             drawSuggestionsStrip(c);
         } else {
@@ -741,6 +767,24 @@ public class GboardKeyboardView extends View {
         if (!ripples.isEmpty() || !particles.isEmpty() || !keyAnims.isEmpty() || voiceListening || (popupKey != null && popupReleaseAt > 0)) {
             postInvalidateOnAnimation();
         }
+    }
+
+    private void showTransientBanner(String msg) {
+        transientBanner = msg;
+        handler.removeCallbacks(clearBannerRunnable);
+        handler.postDelayed(clearBannerRunnable, 1600);
+        invalidate();
+    }
+
+    private void drawTransientBanner(Canvas c, String msg) {
+        paintFill.setColor(theme.accentSoft);
+        c.drawRoundRect(new RectF(boardLeft + 8 * density, 5 * density,
+                boardLeft + boardWidth - 8 * density, toolbarH - 5 * density), 999f, 999f, paintFill);
+        paintText.setTextSize(13f * spScale);
+        paintText.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        paintText.setColor(theme.accent);
+        float ty = toolbarH * 0.5f - (paintText.descent() + paintText.ascent()) * 0.5f;
+        c.drawText(msg, boardLeft + boardWidth * 0.5f, ty, paintText);
     }
 
     private void drawVoiceBanner(Canvas c) {
@@ -767,8 +811,9 @@ public class GboardKeyboardView extends View {
 
     private void drawToolbarIcons(Canvas c) {
         int iconFg = contrastColor(theme.funcFg, theme.keyFg, theme.bg);
+        boolean vlangOn = prefs.isVoiceToHinglish() && !"auto".equals(prefs.getVoiceOutputLang());
         for (KeyDef tb : toolbarBtns) {
-            boolean active = (tb.target.equals("guides") && prefs.isGuides())
+            boolean active = (tb.target.equals("vlang") && vlangOn)
                     || (tb.target.equals("resize") && resizeMode)
                     || (tb.target.equals("emoji") && activePanel == PANEL_EMOJI)
                     || (tb.target.equals("clip") && activePanel == PANEL_CLIPBOARD)
@@ -1173,9 +1218,14 @@ public class GboardKeyboardView extends View {
         }
 
         if (activePanel == PANEL_EMOJI) {
+            float clipTop = toolbarH + 42 * density;
+            float clipBottom = getHeight() - getEffectiveBottomPadPx() - 2 * density;
+            c.save();
+            c.clipRect(boardLeft + 6 * density, clipTop, boardLeft + boardWidth - 6 * density, clipBottom);
             paintText.setTextSize(21f * spScale);
             paintText.setTypeface(Typeface.DEFAULT);
             for (KeyDef k : panelCells) {
+                if (k.rect.bottom < clipTop || k.rect.top > clipBottom) continue;
                 if (k == pressedKey) {
                     paintFill.setColor(theme.keyPressed);
                     c.drawRoundRect(k.rect, 8 * density, 8 * density, paintFill);
@@ -1183,6 +1233,7 @@ public class GboardKeyboardView extends View {
                 float ty = k.rect.centerY() - (paintText.descent() + paintText.ascent()) * 0.5f;
                 c.drawText(k.label, k.rect.centerX(), ty, paintText);
             }
+            c.restore();
         } else if (activePanel == PANEL_CLIPBOARD) {
             if (panelCells.isEmpty()) {
                 paintText.setTextSize(13f * spScale);
@@ -1379,10 +1430,11 @@ public class GboardKeyboardView extends View {
                 c.drawLine(cx + s * 0.75f, cy + s * 0.75f, cx + s * 0.25f, cy + s * 0.75f, paintIcon);
                 c.drawLine(cx + s * 0.75f, cy + s * 0.75f, cx + s * 0.75f, cy + s * 0.25f, paintIcon);
                 break;
-            case "guides":
-                c.drawRect(new RectF(cx - s * 0.75f, cy - s * 0.75f, cx + s * 0.75f, cy + s * 0.75f), paintIcon);
-                c.drawLine(cx, cy - s * 0.75f, cx, cy + s * 0.75f, paintIcon);
-                c.drawLine(cx - s * 0.75f, cy, cx + s * 0.75f, cy, paintIcon);
+            case "vlang":
+                // Crisp translate / voice-language switch icon (rounded globe + horizontal equator/swap)
+                c.drawCircle(cx, cy, s * 0.85f, paintIcon);
+                c.drawOval(new RectF(cx - s * 0.42f, cy - s * 0.85f, cx + s * 0.42f, cy + s * 0.85f), paintIcon);
+                c.drawLine(cx - s * 0.82f, cy, cx + s * 0.82f, cy, paintIcon);
                 break;
             case "settings":
                 c.drawCircle(cx, cy, s * 0.42f, paintIcon);
@@ -1626,60 +1678,101 @@ public class GboardKeyboardView extends View {
             }
         }
 
+        // Handle vertical scrolling in Emoji grid
+        if (activePanel == PANEL_EMOJI && y > toolbarH + 40 * density) {
+            if (action == MotionEvent.ACTION_DOWN) {
+                emojiDownY = y;
+                emojiStartScrollY = emojiScrollY;
+                emojiDragging = false;
+                pressedKey = hitTest(x, y);
+                return true;
+            } else if (action == MotionEvent.ACTION_MOVE) {
+                float dy = y - emojiDownY;
+                if (Math.abs(dy) > 8 * density) emojiDragging = true;
+                if (emojiDragging) {
+                    emojiScrollY = Math.max(0f, Math.min(emojiMaxScrollY, emojiStartScrollY - dy));
+                    layoutActivePanel();
+                    invalidate();
+                }
+                return true;
+            } else if (action == MotionEvent.ACTION_UP) {
+                if (!emojiDragging && pressedKey != null) handleKeyUp(pressedKey);
+                pressedKey = null;
+                emojiDragging = false;
+                invalidate();
+                return true;
+            } else if (action == MotionEvent.ACTION_CANCEL) {
+                pressedKey = null;
+                emojiDragging = false;
+                invalidate();
+                return true;
+            }
+        }
+
         if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
             int pIdx = ev.getActionIndex();
+            int pId = ev.getPointerId(pIdx);
             float px = ev.getX(pIdx);
             float py = ev.getY(pIdx);
 
-            // Multi-touch fast typing: if a second thumb taps while first key is still down,
-            // immediately commit the first key so ZERO keystrokes are dropped!
-            if (action == MotionEvent.ACTION_POINTER_DOWN && pressedKey != null) {
-                handler.removeCallbacks(repeatBackspace);
-                handler.removeCallbacks(accentRunnable);
-                handler.removeCallbacks(spaceLangRunnable);
-                hidePopup();
-                if (!accentShown && !glideUsed && !spaceDragging && !bsSwipedWord
-                        && pressedKey.type != TYPE_BACKSPACE) {
-                    handleKeyUp(pressedKey);
-                }
-                glideActive = false;
-                glideUsed = false;
-                glidePoints.clear();
-                glideKeys.clear();
-                pressedKey = null;
+            // Fast multi-touch typing: track each pointer independently so rapid overlapping
+            // keystrokes commit ZERO dropped keys, in the exact order tapped!
+            if (action == MotionEvent.ACTION_DOWN) {
+                pointerKeys.clear();
             }
 
-            pressedKey = hitTest(px, py);
-            spaceDragging = false;
-            accentShown = false;
-            glideActive = false;
-            glideUsed = false;
-            bsSwipedWord = false;
-            glidePoints.clear();
-            glideKeys.clear();
-
-            if (pressedKey != null) {
-                feedback(pressedKey.isFunc);
-                if (activePanel == PANEL_NONE && pressedKey.type != TYPE_TOOLBAR && pressedKey.type != TYPE_SUG) {
-                    triggerTypingAnimation(pressedKey, px, py);
+            KeyDef hit = hitTest(px, py);
+            if (hit != null) {
+                // If an earlier pointer is still holding a different key, commit it immediately on
+                // second finger down so the typed order always matches the tap order!
+                if (action == MotionEvent.ACTION_POINTER_DOWN && pressedKey != null && pressedKey != hit) {
+                    handler.removeCallbacks(repeatBackspace);
+                    handler.removeCallbacks(accentRunnable);
+                    handler.removeCallbacks(spaceLangRunnable);
+                    hidePopup();
+                    if (!accentShown && !glideUsed && !spaceDragging && !bsSwipedWord
+                            && pressedKey.type != TYPE_BACKSPACE) {
+                        int prevKeyIdx = pointerKeys.indexOfValue(pressedKey);
+                        if (prevKeyIdx >= 0) pointerKeys.removeAt(prevKeyIdx);
+                        handleKeyUp(pressedKey);
+                    }
+                    glideActive = false;
+                    glideUsed = false;
+                    glidePoints.clear();
+                    glideKeys.clear();
                 }
-                if (pressedKey.type == TYPE_CHAR && activePanel == PANEL_NONE) {
-                    showPopup(pressedKey);
+
+                pressedKey = hit;
+                pointerKeys.put(pId, hit);
+                spaceDragging = false;
+                accentShown = false;
+                glideActive = false;
+                glideUsed = false;
+                bsSwipedWord = false;
+                glidePoints.clear();
+                glideKeys.clear();
+
+                feedback(hit.isFunc);
+                if (activePanel == PANEL_NONE && hit.type != TYPE_TOOLBAR && hit.type != TYPE_SUG) {
+                    triggerTypingAnimation(hit, px, py);
+                }
+                if (hit.type == TYPE_CHAR && activePanel == PANEL_NONE) {
+                    showPopup(hit);
                     handler.postDelayed(accentRunnable, prefs.getLongPressMs());
-                    if (prefs.isGlide() && mode.equals("abc") && pressedKey.target != null && pressedKey.target.length() == 1
-                            && Character.isLetter(pressedKey.target.charAt(0))) {
+                    if (prefs.isGlide() && mode.equals("abc") && hit.target != null && hit.target.length() == 1
+                            && Character.isLetter(hit.target.charAt(0))) {
                         glideActive = true;
                         glidePoints.add(new PointF(px, py));
-                        glideKeys.add(pressedKey.target.charAt(0));
+                        glideKeys.add(hit.target.charAt(0));
                     }
-                } else if (pressedKey.type == TYPE_BACKSPACE) {
+                } else if (hit.type == TYPE_BACKSPACE) {
                     bsDownX = px;
                     if (undoAutoActive && lastAutoOrig != null && lastAutoCorrected != null && listener != null) {
                         int delLen = lastAutoCorrected.length() + (lastAutoSep != null ? lastAutoSep.length() : 0);
                         listener.onReplaceWord(delLen, lastAutoOrig);
                         WordEngine.learnWord(getContext(), lastAutoOrig);
                         undoAutoActive = false;
-                        bsSwipedWord = true; // prevent repeatBackspace from deleting the restored word
+                        bsSwipedWord = true;
                         refreshSuggestions();
                     } else {
                         undoAutoActive = false;
@@ -1687,10 +1780,10 @@ public class GboardKeyboardView extends View {
                         refreshSuggestions();
                         handler.postDelayed(repeatBackspace, 380);
                     }
-                } else if (pressedKey.type == TYPE_SPACE) {
+                } else if (hit.type == TYPE_SPACE) {
                     spaceLastX = px;
                     handler.postDelayed(spaceLangRunnable, Math.max(450, prefs.getLongPressMs() + 180));
-                } else if (pressedKey.type == TYPE_TOOLBAR && "mic".equals(pressedKey.target) && prefs.isMicHoldToSpeak()) {
+                } else if (hit.type == TYPE_TOOLBAR && "mic".equals(hit.target) && prefs.isMicHoldToSpeak()) {
                     if (listener != null) listener.onVoiceHoldStart();
                 }
                 invalidate();
@@ -1708,7 +1801,6 @@ public class GboardKeyboardView extends View {
                 return true;
             }
             if (pressedKey != null && pressedKey.type == TYPE_SPACE) {
-                // Spacebar cursor drag removed so taps on Space never get swallowed!
                 return true;
             }
             if (glideActive) {
@@ -1735,7 +1827,25 @@ public class GboardKeyboardView extends View {
             }
             return true;
         } else if (action == MotionEvent.ACTION_POINTER_UP) {
-            // Do not cancel the active second finger's key when the first thumb lifts
+            int pIdx = ev.getActionIndex();
+            int pId = ev.getPointerId(pIdx);
+            KeyDef released = pointerKeys.get(pId);
+            pointerKeys.remove(pId);
+            if (released != null) {
+                if (released == pressedKey) {
+                    handler.removeCallbacks(repeatBackspace);
+                    handler.removeCallbacks(accentRunnable);
+                    handler.removeCallbacks(spaceLangRunnable);
+                    hidePopup();
+                    pressedKey = null;
+                }
+                if (released.type == TYPE_TOOLBAR && "mic".equals(released.target) && prefs.isMicHoldToSpeak()) {
+                    if (listener != null) listener.onVoiceHoldStop();
+                } else if (!accentShown && released.type != TYPE_BACKSPACE) {
+                    handleKeyUp(released);
+                }
+                invalidate();
+            }
             return true;
         } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
             handler.removeCallbacks(repeatBackspace);
@@ -1755,14 +1865,19 @@ public class GboardKeyboardView extends View {
                 glideUsed = false;
                 glidePoints.clear();
                 pressedKey = null;
+                pointerKeys.clear();
                 invalidate();
                 return true;
             }
 
             glideActive = false;
             glidePoints.clear();
-            KeyDef released = pressedKey;
+            int pIdx = ev.getActionIndex();
+            int pId = ev.getPointerId(pIdx);
+            KeyDef released = pointerKeys.get(pId);
+            if (released == null) released = pressedKey;
             pressedKey = null;
+            pointerKeys.clear();
             if (released != null && released.type == TYPE_TOOLBAR && "mic".equals(released.target) && prefs.isMicHoldToSpeak()) {
                 if (listener != null) listener.onVoiceHoldStop();
             } else if (action == MotionEvent.ACTION_UP && released != null && !accentShown) {
@@ -1832,7 +1947,7 @@ public class GboardKeyboardView extends View {
             } else {
                 int idx = Integer.parseInt(k.target);
                 if (idx < suggestions.size() && !suggestions.get(idx).isEmpty() && listener != null) {
-                    listener.onReplaceWord(lastSugWord.length(), suggestions.get(idx) + " ");
+                    listener.onReplaceWord(lastSugWord.length(), suggestions.get(idx));
                     showSuggestions = false;
                 }
             }
@@ -1926,7 +2041,7 @@ public class GboardKeyboardView extends View {
             refreshSuggestions();
         } else if (k.type == TYPE_TOOLBAR) {
             String t = k.target;
-            if (t.startsWith("ecat:")) { emojiCat = Integer.parseInt(t.substring(5)); }
+            if (t.startsWith("ecat:")) { emojiCat = Integer.parseInt(t.substring(5)); emojiScrollY = 0f; }
             else if (t.startsWith("settheme:")) {
                 prefs.setThemeId(t.substring(9));
                 reload();
@@ -1945,9 +2060,19 @@ public class GboardKeyboardView extends View {
             } else if ("resize".equals(t)) {
                 activePanel = PANEL_NONE;
                 resizeMode = !resizeMode;
-            } else if ("guides".equals(t)) {
-                prefs.setGuides(!prefs.isGuides());
-                reload();
+            } else if ("vlang".equals(t)) {
+                String[] cycle = {"auto", "hinglish", "en-IN", "en-US", "hi-IN", "es-ES"};
+                String[] labels = {"OFF (Auto)", "Hinglish", "English (IN)", "English (US)", "हिन्दी (Hindi)", "Español"};
+                String cur = prefs.isVoiceToHinglish() ? prefs.getVoiceOutputLang() : "auto";
+                int idx = 0;
+                for (int i = 0; i < cycle.length; i++) {
+                    if (cycle[i].equals(cur)) { idx = i; break; }
+                }
+                int nextIdx = (idx + 1) % cycle.length;
+                String next = cycle[nextIdx];
+                prefs.setVoiceToHinglish(!"auto".equals(next));
+                prefs.setVoiceOutputLang(next);
+                showTransientBanner("Voice Translate: " + labels[nextIdx]);
                 if (listener != null) listener.onPrefsChanged();
             } else if ("dock".equals(t)) {
                 String d = prefs.getDock();
