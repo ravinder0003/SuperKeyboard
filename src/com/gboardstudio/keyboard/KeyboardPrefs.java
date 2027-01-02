@@ -201,6 +201,9 @@ public class KeyboardPrefs {
     public boolean isAutoSpace() { return sp.getBoolean("autoSpace", true); }
     public void setAutoSpace(boolean v) { sp.edit().putBoolean("autoSpace", v).apply(); }
 
+    public boolean isSugAutoSpace() { return sp.getBoolean("sugAutoSpace", false); }
+    public void setSugAutoSpace(boolean v) { sp.edit().putBoolean("sugAutoSpace", v).apply(); }
+
     public boolean isVoiceToHinglish() { return sp.getBoolean("voiceToHinglish", true); }
     public void setVoiceToHinglish(boolean v) { sp.edit().putBoolean("voiceToHinglish", v).apply(); }
 

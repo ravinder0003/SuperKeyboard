@@ -1074,6 +1074,7 @@ public class MainActivity extends Activity implements GboardKeyboardView.Listene
         card.addView(toggleRow("Auto-Correct (Space & Punctuation)", prefs.isAutoCorrect(), v -> prefs.setAutoCorrect(v)));
         card.addView(toggleRow("Word Suggestions Strip", prefs.isSuggestions(), v -> prefs.setSuggestions(v)));
         card.addView(toggleRow("Auto-Space (Punctuation & Missing Spaces)", prefs.isAutoSpace(), v -> prefs.setAutoSpace(v)));
+        card.addView(toggleRow("Space After Suggestion", prefs.isSugAutoSpace(), v -> prefs.setSugAutoSpace(v)));
         card.addView(toggleRow("Auto-Capitalization", prefs.isAutoCap(), v -> prefs.setAutoCap(v)));
         card.addView(toggleRow("Double-Space Inserts Period", prefs.isDoubleSpace(), v -> prefs.setDoubleSpace(v)));
         card.addView(toggleRow("Swipe Backspace to Delete Word", prefs.isBackspaceSwipe(), v -> prefs.setBackspaceSwipe(v)));
